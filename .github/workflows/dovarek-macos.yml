@@ -1,0 +1,189 @@
+name: Dovarek Remote Support macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dovarek-development
+    paths:
+      - ".github/workflows/dovarek-macos.yml"
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: Dovarek-Remote-Support
+  RUST_VERSION: "1.81"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build:
+    name: macOS ${{ matrix.arch }}
+    needs: generate-bridge
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+            rust-target: aarch64-apple-darwin
+            triplet: arm64-osx
+            flutter: "3.44.9"
+            bridge: bridge-artifact-flutter-3.44
+            minimum-macos: "12.3"
+          - arch: x86_64
+            runner: macos-26-intel
+            rust-target: x86_64-apple-darwin
+            triplet: x64-osx
+            flutter: "3.24.5"
+            bridge: bridge-artifact
+            minimum-macos: "10.14"
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.minimum-macos }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Validate Dovarek hbb_common configuration
+        run: bash .github/scripts/validate-dovarek-config.sh
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: ${{ matrix.bridge }}
+          path: ./
+
+      - name: Install build dependencies
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          brew install llvm
+          if ! command -v pkg-config >/dev/null; then
+            brew install pkg-config
+          fi
+          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+
+      - name: Install pinned NASM on Intel
+        if: matrix.arch == 'x86_64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip \
+            --output nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
+
+      - name: Install Flutter
+        id: flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.flutter }}
+
+      - name: Apply Flutter compatibility changes
+        env:
+          FLUTTER_ROOT: ${{ steps.flutter.outputs.CACHE-PATH }}
+        run: |
+          if [[ "$ARCH" == x86_64 ]]; then
+            git -C "$FLUTTER_ROOT" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          else
+            flutter config --no-enable-swift-package-manager
+            brew install gnu-sed
+            PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" \
+              bash .github/patches/apply_flutter_3.44_source_patches.sh
+            sed -i '' \
+              "s/platform :osx, '.*'/platform :osx, '$MACOSX_DEPLOYMENT_TARGET'/" flutter/macos/Podfile
+            sed -i '' \
+              "s/osx_minimum_system_version = \"10.14\"/osx_minimum_system_version = \"$MACOSX_DEPLOYMENT_TARGET\"/" Cargo.toml
+            sed -i '' \
+              "s/MACOSX_DEPLOYMENT_TARGET = 10.14;/MACOSX_DEPLOYMENT_TARGET = $MACOSX_DEPLOYMENT_TARGET;/" \
+              flutter/macos/Runner.xcodeproj/project.pbxproj
+          fi
+          sed -i '' 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' \
+            "$FLUTTER_ROOT/packages/flutter/lib/src/scheduler/binding.dart"
+
+      - name: Install Dart packages
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.rust-target }}
+          components: rustfmt
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Install native dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" \
+            --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build macOS app
+        run: |
+          args=(--flutter --hwcodec --unix-file-copy-paste)
+          if [[ "$ARCH" == arm64 ]]; then
+            args+=(--screencapturekit)
+          fi
+          python3 build.py "${args[@]}"
+
+      - name: Validate and package the app
+        run: |
+          app="flutter/build/macos/Build/Products/Release/$APP_ID.app"
+          contents="$app/Contents"
+          plist="$contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.dovarek.remote-support
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = "$APP_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$plist")" = dovarek-remote-support
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" = "Dovarek Remote Support"
+          copyright=$(/usr/libexec/PlistBuddy -c 'Print :NSHumanReadableCopyright' "$plist")
+          [[ "$copyright" == *"Dovarek Technologies LLC"* && "$copyright" == *"RustDesk"* ]]
+          test -s "$contents/Resources/AppIcon.icns"
+          lipo -verify_arch "$ARCH" "$contents/MacOS/$APP_ID"
+          lipo -verify_arch "$ARCH" "$contents/MacOS/service"
+          cp LICENCE "$contents/Resources/LICENCE"
+
+          # Refresh the ad hoc seal after adding the service and license to the Xcode bundle.
+          codesign --force --sign - "$contents/MacOS/service"
+          codesign --force --options runtime --sign - --entitlements flutter/macos/Runner/Release.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          artifact="dovarek-remote-support-${version}-macos-${ARCH}"
+          mkdir -p dist
+          ditto -c -k --keepParent "$app" "dist/$artifact-app.zip"
+
+          staging=$(mktemp -d "$RUNNER_TEMP/dovarek-dmg.XXXXXX")
+          ditto "$app" "$staging/$APP_ID.app"
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname "Dovarek Remote Support" -srcfolder "$staging" \
+            -format UDZO "dist/$artifact.dmg"
+          hdiutil verify "dist/$artifact.dmg"
+
+      - name: Upload development artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: dovarek-remote-support-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/*-app.zip
+            dist/*.dmg

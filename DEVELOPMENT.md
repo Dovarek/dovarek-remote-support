@@ -196,3 +196,37 @@ patch. Review any change to the expected values alongside its submodule update.
 Run the Windows development workflow manually in Actions, or push a change to the relevant
 checkout, validation, or workflow files on `dovarek-development`. The workflow uploads unsigned
 portable and MSI artifacts to the run.
+
+## macOS development builds
+
+In GitHub Actions, select **Dovarek Remote Support macOS**, choose **Run workflow**, and
+select `dovarek-development`. The workflow also runs when its definition changes on that
+branch. It builds on native Apple Silicon and Intel runners using the upstream Flutter,
+Rust, vcpkg, and bridge versions for each architecture.
+
+Download the `dovarek-remote-support-macos-arm64` artifact for a MacBook Air with an Apple
+M-series chip, or `dovarek-remote-support-macos-x86_64` for an Intel Mac. Each artifact
+contains a DMG and a ZIP of the same app bundle. The builds use ad hoc signing, require no
+Apple Developer credentials, and are for internal testing. The publisher metadata names
+Dovarek Technologies LLC. The app carries the AGPL license in
+`Contents/Resources/LICENCE` and retains RustDesk attribution. Use the run's commit to
+find the corresponding source, including the pinned submodule.
+
+1. Open the DMG and drag **Dovarek Remote Support** into **Applications**. Alternatively,
+   extract the app ZIP and move the bundle there. Keep the installed bundle filename
+   `Dovarek-Remote-Support.app` so the native service can locate it.
+2. Launch the installed app. If macOS blocks the unnotarized build and you have verified its
+   source and trust the artifact, use **Open Anyway** in **System Settings → Privacy &
+   Security** for this app. See [Apple's instructions](https://support.apple.com/en-us/102445).
+3. To test incoming sessions, grant Dovarek Remote Support **Accessibility** for remote
+   keyboard and mouse input and **Screen & System Audio Recording** (called **Screen
+   Recording** on some macOS versions) for capture. Relaunch when macOS asks. Repeat the
+   checks after replacing an ad hoc build if macOS asks you to grant access again.
+4. With RustDesk also installed, check that Dovarek opens separately, stores its settings
+   under its own application identity, and owns the `dovarek-remote-support://` protocol.
+   Confirm that RustDesk still owns its own protocol and that its existing settings remain.
+5. On a clean Dovarek profile, confirm registration against `remote.dovarek.com:21116`.
+   Use an authorized test peer to verify the incoming consent prompt, screen capture,
+   keyboard and mouse control, and an encrypted relayed session via
+   `remote.dovarek.com:21117`. Repeat the incoming test with each macOS permission withheld
+   to confirm the corresponding feature remains gated.
