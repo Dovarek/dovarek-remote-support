@@ -45,6 +45,10 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Apply Dovarek hbb_common configuration
+        shell: powershell
+        run: git -C libs/hbb_common apply --unidiff-zero ../../.github/patches/hbb_common-dovarek-config.patch
+
       - name: Restore generated bridge
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:

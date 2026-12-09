@@ -176,3 +176,17 @@ The first GitHub Actions run should verify:
 
 No Windows installer or runtime test has been claimed as successful until that workflow run and
 the resulting artifact tests complete.
+
+## Submodule availability
+
+The upstream `rustdesk/hbb_common` repository does not contain the locally customized commit that
+was originally recorded by this repository. That caused recursive GitHub Actions checkouts to fail
+with `upload-pack: not our ref` before bridge generation.
+
+The parent repository now records the publicly fetchable upstream `hbb_common` commit and applies
+[hbb_common-dovarek-config.patch](./.github/patches/hbb_common-dovarek-config.patch) immediately
+after recursive checkout in both the bridge and Windows workflows. The patch preserves the Dovarek
+application identifier, `remote.dovarek.com`, ports `21116`/`21117`, macOS organization identifier,
+and supplied public key without requiring an unpublished submodule commit or changing upstream
+licensing. A future Dovarek-owned `hbb_common` fork can replace this patch once it is published and
+approved for use.

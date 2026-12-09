@@ -49,6 +49,10 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Apply Dovarek hbb_common configuration
+        shell: bash
+        run: git -C libs/hbb_common apply --unidiff-zero ../../.github/patches/hbb_common-dovarek-config.patch
+
       - name: Install prerequisites
         run: |
           sudo apt-get install ca-certificates -y
