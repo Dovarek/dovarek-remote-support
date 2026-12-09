@@ -200,9 +200,8 @@ portable and MSI artifacts to the run.
 ## macOS development builds
 
 In GitHub Actions, select **Dovarek Remote Support macOS**, choose **Run workflow**, and
-select `dovarek-development`. The workflow also runs when its definition changes on that
-branch. It builds on native Apple Silicon and Intel runners using the upstream Flutter,
-Rust, vcpkg, and bridge versions for each architecture.
+select `dovarek-development`. It builds on native Apple Silicon and Intel runners using
+the upstream Flutter, Rust, vcpkg, and bridge versions for each architecture.
 
 Download the `dovarek-remote-support-macos-arm64` artifact for a MacBook Air with an Apple
 M-series chip, or `dovarek-remote-support-macos-x86_64` for an Intel Mac. Each artifact
@@ -230,3 +229,17 @@ find the corresponding source, including the pinned submodule.
    keyboard and mouse control, and an encrypted relayed session via
    `remote.dovarek.com:21117`. Repeat the incoming test with each macOS permission withheld
    to confirm the corresponding feature remains gated.
+
+
+## GitHub Actions dependencies
+
+Pin external actions to full commit SHAs. Before changing a pin in the Windows, macOS,
+or shared bridge workflow, resolve the release tag in the official upstream repository
+and check the action manifest at that exact commit for its inputs, outputs, and runtime.
+The Windows and macOS jobs both use `lukka/run-vcpkg` v11.6 at
+`b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2`, which declares Node.js 24. This action
+pin is independent of the vcpkg source baseline.
+
+Checkout, bridge caching, and Windows MSBuild setup use Node.js 24 actions, and Flutter
+setup uses the shared composite action with the upstream cache v5 dependency. The
+Windows LLVM installer remains at v2.0.9, whose manifest declares Node.js 20.
