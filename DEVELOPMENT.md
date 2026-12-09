@@ -43,8 +43,8 @@ product identity and does not replace those notices.
 - Direct sessions use the existing encrypted protocol and may fall back to the relay server.
 - The relay endpoint defaults to the rendezvous host with the relay port when no explicit relay
   option is set.
-- The rendezvous public key authenticates the configured server. It must be replaced with the
-  public key from Dovarek's operational server before a release.
+- The rendezvous public key authenticates the configured server. Verify the pinned key against
+  Dovarek's operational server before release.
 - Consent prompts, access mode, trusted devices, passwords, temporary passwords, and permission
   checks are existing security controls and must not be bypassed by branding or packaging work.
 
@@ -131,7 +131,7 @@ Completed:
 - Integrated the approved Dovarek brand pack into Windows, macOS, Flutter, Android, and shared
   package icon/logo resources. The Flutter theme now uses primary `#D91A1A`, secondary `#050810`,
   and accent `#C9D3DF`.
-- Added `.github/workflows/dovarek-windows-x64.yml`, a manually dispatchable Windows x64 workflow
+- Added `.github/workflows/dovarek-windows-x64.yml`, a Windows x64 development workflow
   that builds unsigned portable and MSI artifacts and uploads them without publishing a release.
 - Aligned MSI packaging with the native Windows identifier: the MSI installs
   `Dovarek-Remote-Support.exe`, uses the `Dovarek-Remote-Support` service and registry/install
@@ -163,7 +163,7 @@ unchanged because the approved pack does not include an iOS asset catalog.
 
 ## Initial Windows test-build checklist
 
-The first GitHub Actions run should verify:
+A successful development build and its follow-up tests should verify:
 
 1. The workflow completes on `windows-2022` and uploads both unsigned artifacts.
 2. A clean install uses a Dovarek-specific executable, service, install directory, registry root,
@@ -183,10 +183,16 @@ The upstream `rustdesk/hbb_common` repository does not contain the locally custo
 was originally recorded by this repository. That caused recursive GitHub Actions checkouts to fail
 with `upload-pack: not our ref` before bridge generation.
 
-The parent repository now records the publicly fetchable upstream `hbb_common` commit and applies
-[hbb_common-dovarek-config.patch](./.github/patches/hbb_common-dovarek-config.patch) immediately
-after recursive checkout in both the bridge and Windows workflows. The patch preserves the Dovarek
-application identifier, `remote.dovarek.com`, ports `21116`/`21117`, macOS organization identifier,
-and supplied public key without requiring an unpublished submodule commit or changing upstream
-licensing. A future Dovarek-owned `hbb_common` fork can replace this patch once it is published and
-approved for use.
+The parent repository pins the customized commit in the public Dovarek hbb_common fork.
+Recursive checkout fetches the fork over HTTPS. The pinned source contains the complete
+Dovarek configuration, including the application ID, macOS organization ID, public key,
+and a default rendezvous list containing only `remote.dovarek.com`. The relay defaults to
+that host on port `21117` when no relay is configured or reported by the ID server.
+
+The bridge and Windows x64 workflows run the same read-only configuration check immediately
+after checkout. They build directly from the pinned submodule without applying a configuration
+patch. Review any change to the expected values alongside its submodule update.
+
+Run the Windows development workflow manually in Actions, or push a change to the relevant
+checkout, validation, or workflow files on `dovarek-development`. The workflow uploads unsigned
+portable and MSI artifacts to the run.

@@ -2,8 +2,20 @@ name: Dovarek Remote Support Windows x64
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - dovarek-development
+    paths:
+      - ".gitmodules"
+      - "libs/hbb_common"
+      - ".github/scripts/validate-dovarek-config.sh"
+      - ".github/workflows/bridge.yml"
+      - ".github/workflows/dovarek-windows-x64.yml"
   pull_request:
     paths:
+      - ".gitmodules"
+      - ".github/scripts/validate-dovarek-config.sh"
+      - ".github/workflows/bridge.yml"
       - "Cargo.toml"
       - "Cargo.lock"
       - "build.py"
@@ -25,8 +37,6 @@ env:
   VCPKG_TRIPLET: "x64-windows-static"
   VERSION: "1.0.0"
   APP_ID: "Dovarek-Remote-Support"
-  SERVER_HOST: "remote.dovarek.com"
-  SERVER_KEY: "AbpqUGFtURw+gINiwUv531eVeUlowTldndL1dpGlgco="
 
 jobs:
   generate-bridge:
@@ -45,9 +55,9 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Apply Dovarek hbb_common configuration
-        shell: powershell
-        run: git -C libs/hbb_common apply --unidiff-zero ../../.github/patches/hbb_common-dovarek-config.patch
+      - name: Validate Dovarek hbb_common configuration
+        shell: bash
+        run: bash .github/scripts/validate-dovarek-config.sh
 
       - name: Restore generated bridge
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -78,15 +88,6 @@ jobs:
           $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
           $engine = Join-Path $flutterRoot 'bin\cache\artifacts\engine\windows-x64-release'
           Copy-Item windows-x64-release\* $engine -Recurse -Force
-
-      - name: Validate Dovarek configuration
-        shell: powershell
-        run: |
-          $config = Get-Content .\libs\hbb_common\src\config.rs -Raw
-          if ($config -notmatch [regex]::Escape($env:SERVER_HOST)) { throw 'Dovarek rendezvous host is not configured' }
-          if ($config -notmatch [regex]::Escape($env:SERVER_KEY)) { throw 'Dovarek public key is not configured' }
-          if ($config -match 'rs-[a-z0-9-]+\.rustdesk\.com') { throw 'Public RustDesk rendezvous host remains configured' }
-          if ($config -notmatch [regex]::Escape('APP_NAME: RwLock<String> = RwLock::new("Dovarek-Remote-Support"')) { throw 'Dovarek application identifier is not configured' }
 
       - name: Apply Flutter compatibility patch
         shell: bash
@@ -138,6 +139,9 @@ jobs:
           Pop-Location
           Move-Item .\target\release\rustdesk-portable-packer.exe .\dovarek-remote-support-${{ env.VERSION }}-windows-x64-portable.exe
           Move-Item .\dovarek-dist\rustdesk.exe .\dovarek-dist\${{ env.APP_ID }}.exe
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
 
       - name: Build MSI installer
         shell: powershell

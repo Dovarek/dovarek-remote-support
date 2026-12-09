@@ -49,9 +49,9 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Apply Dovarek hbb_common configuration
+      - name: Validate Dovarek hbb_common configuration
         shell: bash
-        run: git -C libs/hbb_common apply --unidiff-zero ../../.github/patches/hbb_common-dovarek-config.patch
+        run: bash .github/scripts/validate-dovarek-config.sh
 
       - name: Install prerequisites
         run: |
