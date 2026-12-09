@@ -1,0 +1,156 @@
+name: Dovarek Remote Support Windows x64
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.py"
+      - "build.rs"
+      - "flutter/**"
+      - "libs/**"
+      - "res/msi/**"
+      - "src/**"
+      - ".github/workflows/dovarek-windows-x64.yml"
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+  RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_TRIPLET: "x64-windows-static"
+  VERSION: "1.0.0"
+  APP_ID: "Dovarek-Remote-Support"
+  SERVER_HOST: "remote.dovarek.com"
+  SERVER_KEY: "AbpqUGFtURw+gINiwUv531eVeUlowTldndL1dpGlgco="
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build:
+    name: Windows x64
+    needs: generate-bridge
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Flutter
+        id: flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Install pinned Windows Flutter engine
+        shell: powershell
+        run: |
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
+          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          $engine = Join-Path $flutterRoot 'bin\cache\artifacts\engine\windows-x64-release'
+          Copy-Item windows-x64-release\* $engine -Recurse -Force
+
+      - name: Validate Dovarek configuration
+        shell: powershell
+        run: |
+          $config = Get-Content .\libs\hbb_common\src\config.rs -Raw
+          if ($config -notmatch [regex]::Escape($env:SERVER_HOST)) { throw 'Dovarek rendezvous host is not configured' }
+          if ($config -notmatch [regex]::Escape($env:SERVER_KEY)) { throw 'Dovarek public key is not configured' }
+          if ($config -match 'rs-[a-z0-9-]+\.rustdesk\.com') { throw 'Public RustDesk rendezvous host remains configured' }
+          if ($config -notmatch [regex]::Escape('APP_NAME: RwLock<String> = RwLock::new("Dovarek-Remote-Support"')) { throw 'Dovarek application identifier is not configured' }
+
+      - name: Apply Flutter compatibility patch
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$(dirname "$(dirname "$(which flutter)")")"
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a0 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Install native dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ env.VCPKG_TRIPLET }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Install Dart packages
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Dovarek Remote Support
+        shell: powershell
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          New-Item -ItemType Directory -Force -Path .\dovarek-dist | Out-Null
+          Copy-Item .\flutter\build\windows\x64\runner\Release\* .\dovarek-dist -Recurse -Force
+          Copy-Item .\target\release\deps\dylib_virtual_display.dll .\dovarek-dist -Force
+          if (-not (Test-Path .\dovarek-dist\rustdesk.exe)) { throw 'Expected native executable was not produced' }
+
+      - name: Build portable executable
+        shell: powershell
+        run: |
+          pip3 install -r .\libs\portable\requirements.txt
+          Push-Location .\libs\portable
+          python3 .\generate.py -f ..\..\dovarek-dist -o . -e ..\..\dovarek-dist\rustdesk.exe
+          Pop-Location
+          Move-Item .\target\release\rustdesk-portable-packer.exe .\dovarek-remote-support-${{ env.VERSION }}-windows-x64-portable.exe
+          Move-Item .\dovarek-dist\rustdesk.exe .\dovarek-dist\${{ env.APP_ID }}.exe
+
+      - name: Build MSI installer
+        shell: powershell
+        run: |
+          python3 .\res\msi\preprocess.py --arp --app-name "${{ env.APP_ID }}" --display-name "Dovarek Remote Support" --manufacturer "Dovarek Technologies LLC" -d .\dovarek-dist
+          nuget restore .\res\msi\msi.sln
+          Push-Location .\res\msi
+          msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+          $msi = Get-ChildItem .\Package\bin\*\Release\en-us\Package.msi | Select-Object -First 1
+          Pop-Location
+          Copy-Item $msi.FullName .\dovarek-remote-support-${{ env.VERSION }}-windows-x64.msi
+
+      - name: Upload unsigned artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: dovarek-remote-support-windows-x64
+          if-no-files-found: error
+          path: |
+            dovarek-remote-support-${{ env.VERSION }}-windows-x64-portable.exe
+            dovarek-remote-support-${{ env.VERSION }}-windows-x64.msi

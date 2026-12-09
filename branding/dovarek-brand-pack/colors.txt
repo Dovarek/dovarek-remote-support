@@ -1,0 +1,8 @@
+Dovarek brand colors
+====================
+Primary    #D91A1A   Dovarek crimson (the red bars)
+Secondary  #050810   Near-black background
+Accent     #C9D3DF   Silver (the "D")
+
+Checked against the Clients/Financials CSS (--color-crimson: #d91a1a) and the
+dovarek.com hub CSS (#050810 background, #c9d3df silver text). All three match; no changes.
