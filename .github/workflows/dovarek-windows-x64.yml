@@ -43,6 +43,7 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       use-cache: true
+      variant: legacy
 
   build:
     name: Windows x64
@@ -71,7 +72,6 @@ jobs:
           version: ${{ env.LLVM_VERSION }}
 
       - name: Install Flutter
-        id: flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
@@ -81,20 +81,20 @@ jobs:
       - name: Install pinned Windows Flutter engine
         shell: powershell
         run: |
-          flutter precache --windows
+          $flutter = Join-Path $env:FLUTTER_ROOT 'bin\flutter.bat'
+          & $flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $engine = Join-Path $env:FLUTTER_ROOT 'bin\cache\artifacts\engine\windows-x64-release'
+          if (-not (Test-Path -LiteralPath $engine -PathType Container)) { throw "Flutter engine directory missing: $engine" }
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
           if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
           Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
-          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
-          $engine = Join-Path $flutterRoot 'bin\cache\artifacts\engine\windows-x64-release'
           Copy-Item windows-x64-release\* $engine -Recurse -Force
 
       - name: Apply Flutter compatibility patch
         shell: bash
         run: |
-          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$(dirname "$(dirname "$(which flutter)")")"
-          cd "$(dirname "$(dirname "$(which flutter)")")"
-          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+          git -C "$FLUTTER_ROOT" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1

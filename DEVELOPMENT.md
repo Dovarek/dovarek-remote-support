@@ -200,8 +200,11 @@ portable and MSI artifacts to the run.
 ## macOS development builds
 
 In GitHub Actions, select **Dovarek Remote Support macOS**, choose **Run workflow**, and
-select `dovarek-development`. It builds on native Apple Silicon and Intel runners using
-the upstream Flutter, Rust, vcpkg, and bridge versions for each architecture.
+select `dovarek-development`, and choose `arm64` (the default), `x86_64`, or `both`.
+Changes to the macOS workflow on that branch also start a build for both architectures.
+The jobs use the standard `macos-26` and `macos-26-intel` images and run independently
+when both are selected. A runner allocation failure happens before compilation. If
+GitHub reports a capacity issue, rerun the failed job for that commit.
 
 Download the `dovarek-remote-support-macos-arm64` artifact for a MacBook Air with an Apple
 M-series chip, or `dovarek-remote-support-macos-x86_64` for an Intel Mac. Each artifact
@@ -243,3 +246,31 @@ pin is independent of the vcpkg source baseline.
 Checkout, bridge caching, and Windows MSBuild setup use Node.js 24 actions, and Flutter
 setup uses the shared composite action with the upstream cache v5 dependency. The
 Windows LLVM installer remains at v2.0.9, whose manifest declares Node.js 20.
+
+
+### Flutter SDK and bridge troubleshooting
+
+The pinned Flutter setup action installs the SDK under the cache directory and exports the
+actual SDK path as `FLUTTER_ROOT`. Use that path for engine replacement and Flutter source
+patches. `CACHE-PATH` refers to the parent directory. Windows verifies the custom engine
+archive against its pinned SHA-256 before copying it into the precached x64 engine directory.
+
+The development toolchain follows the corresponding upstream RustDesk jobs. Windows x64
+uses Visual Studio 2022, Rust 1.75, LLVM 15.0.6, and Flutter 3.24.5. On macOS, the runner
+supplies Xcode and its SDK, Rust uses 1.81, and Flutter uses 3.44.9 on arm64 or 3.24.5 on
+Intel. Windows Flutter CMake requires 3.14 or newer. The native libraries use the existing
+pinned vcpkg baseline and each job's target triplet.
+
+Windows x64 and Intel macOS consume the bridge generated with Flutter 3.22.3. Apple Silicon
+uses the bridge generated with 3.44.9. A single-architecture build generates only its
+required bridge. Jobs download the bridge from their own workflow run. When rerunning
+failed jobs on the same commit, GitHub can reuse the successful bridge job's artifact while
+it remains available. A new run regenerates the bindings for its source revision.
+
+A local Apple Silicon build is practical once full Xcode is installed and selected.
+Command Line Tools alone cannot run the Flutter macOS Xcode build. Check `xcodebuild -version`
+and `flutter doctor -v`, then match CI's Flutter, Rust, CocoaPods and native build dependencies,
+including the pinned vcpkg baseline. Use a disposable checkout for the Flutter 3.44 source
+patches. Download the matching `bridge-artifact-flutter-3.44` from a successful run for the
+same commit and unpack it at the repository root. Use the macOS workflow's arm64 setup
+and build commands to produce the app locally.

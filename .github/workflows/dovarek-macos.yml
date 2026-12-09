@@ -2,6 +2,20 @@ name: Dovarek Remote Support macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: macOS architecture to build
+        type: choice
+        options:
+          - arm64
+          - x86_64
+          - both
+        default: arm64
+  push:
+    branches:
+      - dovarek-development
+    paths:
+      - ".github/workflows/dovarek-macos.yml"
 
 permissions:
   contents: read
@@ -16,32 +30,19 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       use-cache: true
+      variant: ${{ inputs.architecture == 'arm64' && 'modern' || inputs.architecture == 'x86_64' && 'legacy' || 'both' }}
 
   build:
     name: macOS ${{ matrix.arch }}
     needs: generate-bridge
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-            rust-target: aarch64-apple-darwin
-            triplet: arm64-osx
-            flutter: "3.44.9"
-            bridge: bridge-artifact-flutter-3.44
-            minimum-macos: "12.3"
-          - arch: x86_64
-            runner: macos-26-intel
-            rust-target: x86_64-apple-darwin
-            triplet: x64-osx
-            flutter: "3.24.5"
-            bridge: bridge-artifact
-            minimum-macos: "10.14"
+        arch: ${{ fromJSON(inputs.architecture == 'arm64' && '["arm64"]' || inputs.architecture == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
     env:
       ARCH: ${{ matrix.arch }}
-      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.minimum-macos }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.arch == 'arm64' && '12.3' || '10.14' }}
 
     steps:
       - name: Checkout source
@@ -56,7 +57,7 @@ jobs:
       - name: Restore generated bridge
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: ${{ matrix.bridge }}
+          name: ${{ matrix.arch == 'arm64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
           path: ./
 
       - name: Install build dependencies
@@ -80,15 +81,12 @@ jobs:
           echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
 
       - name: Install Flutter
-        id: flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
-          flutter-version: ${{ matrix.flutter }}
+          flutter-version: ${{ matrix.arch == 'arm64' && '3.44.9' || '3.24.5' }}
 
       - name: Apply Flutter compatibility changes
-        env:
-          FLUTTER_ROOT: ${{ steps.flutter.outputs.CACHE-PATH }}
         run: |
           if [[ "$ARCH" == x86_64 ]]; then
             git -C "$FLUTTER_ROOT" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
@@ -116,7 +114,7 @@ jobs:
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
-          targets: ${{ matrix.rust-target }}
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
           components: rustfmt
 
       - name: Setup vcpkg
@@ -128,7 +126,7 @@ jobs:
       - name: Install native dependencies
         env:
           VCPKG_BINARY_SOURCES: clear
-          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.arch == 'arm64' && 'arm64-osx' || 'x64-osx' }}
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet "$VCPKG_DEFAULT_HOST_TRIPLET" \
             --x-install-root="$VCPKG_ROOT/installed"
