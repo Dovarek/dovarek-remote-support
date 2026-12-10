@@ -309,6 +309,20 @@ suite passed 288 tests and failed one installer file-permission test, which
 also failed on the previous commit. The initial parallel run also saw an
 intermittent saved-password test failure that passed on the serial rerun.
 
+On December 9, 2026, GitHub Actions produced development packages for all
+three targets. The downloaded files passed architecture and archive checks.
+The Windows MSI also passed product and publisher metadata checks.
+
+| Target | Source revision | Verified artifacts |
+| --- | --- | --- |
+| Windows x64 | `cdffe620f` | [Portable EXE and MSI](https://github.com/Dovarek/dovarek-remote-support/actions/runs/48472735515) |
+| macOS Apple Silicon | `035b8aeac` | [ARM64 DMG and app ZIP](https://github.com/Dovarek/dovarek-remote-support/actions/runs/48474219840) |
+| macOS Intel | `cdffe620f` | [x86_64 DMG and app ZIP](https://github.com/Dovarek/dovarek-remote-support/actions/runs/48472740887) |
+
+The initial Apple Silicon run stopped at the AOM dependency because NASM was
+missing. Revision `035b8aeac` adds the native NASM build for Apple Silicon and
+keeps the Intel and Windows package configuration in place.
+
 ## Submodule availability
 
 The upstream `rustdesk/hbb_common` repository does not contain the locally customized commit that
