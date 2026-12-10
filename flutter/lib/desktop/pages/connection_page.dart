@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
+import 'package:flutter_hbb/desktop/widgets/dovarek_home_theme.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -35,6 +36,8 @@ class OnlineStatusWidget extends StatefulWidget {
 class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
   final _svcIsUsingPublicServer = true.obs;
+  final _dovarekNetwork = false.obs;
+  final _dovarekKeyConfirmed = false.obs;
   Timer? _updateTimer;
 
   double get em => 14.0;
@@ -66,6 +69,57 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   @override
   Widget build(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
+    if (useDovarekHomeStyle) {
+      return Obx(() {
+        final status = stateGlobal.svcStatus.value;
+        final stopped = _svcStopped.value;
+        final online = !stopped && status == SvcStatus.ready;
+        final connectedToDovarek =
+            _dovarekNetwork.value && _dovarekKeyConfirmed.value;
+        final message = stopped
+            ? translate('Service is not running')
+            : online
+                ? connectedToDovarek
+                    ? 'Connected to Dovarek'
+                    : translate('Ready')
+                : status == SvcStatus.connecting
+                    ? translate('connecting_status')
+                    : 'Not connected, check your internet';
+        widget.onSvcStatusChanged?.call();
+        return Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: DovarekHomeTheme.border)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+          child: Row(
+            children: [
+              Icon(Icons.circle,
+                  size: 8,
+                  color: online
+                      ? const Color(0xFF42D79A)
+                      : const Color(0xFFFF6674)),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Semantics(liveRegion: true, child: Text(message))),
+              if (stopped)
+                TextButton(
+                  onPressed: () => start_service(true),
+                  style: ButtonStyle(
+                    foregroundColor:
+                        const MaterialStatePropertyAll(DovarekHomeTheme.text),
+                    side: MaterialStateProperty.resolveWith((states) =>
+                        states.contains(MaterialState.focused)
+                            ? DovarekHomeTheme.focusSide
+                            : null),
+                  ),
+                  child: Text(translate('Start service')),
+                ),
+            ],
+          ),
+        );
+      });
+    }
     startServiceWidget() => Offstage(
           offstage: !_svcStopped.value,
           child: InkWell(
@@ -125,15 +179,18 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
                         : Color.fromARGB(255, 224, 79, 95)),
               ),
             ).marginSymmetric(horizontal: em),
-            Container(
-              width: isIncomingOnly ? 226 : null,
-              child: _buildConnStatusMsg(),
-            ),
+            if (_dovarekNetwork.value)
+              Flexible(child: _buildConnStatusMsg())
+            else
+              Container(
+                width: isIncomingOnly ? 226 : null,
+                child: _buildConnStatusMsg(),
+              ),
             // stop
             if (!isIncomingOnly) startServiceWidget(),
             // ready && public
             // No need to show the guide if is custom client.
-            if (!isIncomingOnly) setupServerWidget(),
+            if (!isIncomingOnly && !_dovarekNetwork.value) setupServerWidget(),
           ],
         );
 
@@ -162,7 +219,9 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
               ? translate("connecting_status")
               : stateGlobal.svcStatus.value == SvcStatus.notReady
                   ? translate("not_ready_status")
-                  : translate('Ready'),
+                  : _dovarekNetwork.value && _dovarekKeyConfirmed.value
+                      ? '${translate('Ready')} · Dovarek Remote Network'
+                      : translate('Ready'),
       style: TextStyle(fontSize: em),
     );
   }
@@ -170,6 +229,8 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   updateStatus() async {
     final status =
         jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>;
+    _dovarekNetwork.value = status['dovarek_network'] == true;
+    _dovarekKeyConfirmed.value = status['key_confirmed'] == true;
     final statusNum = status['status_num'] as int;
     if (statusNum == 0) {
       stateGlobal.svcStatus.value = SvcStatus.connecting;
@@ -313,13 +374,15 @@ class _ConnectionPageState extends State<ConnectionPage>
               children: [
                 Flexible(child: _buildRemoteIDTextField(context)),
               ],
-            ).marginOnly(top: 22),
-            SizedBox(height: 12),
+            ).marginOnly(top: useDovarekHomeStyle ? 24 : 22),
+            SizedBox(height: useDovarekHomeStyle ? 16 : 12),
             Divider().paddingOnly(right: 12),
             Expanded(child: PeerTabPage()),
           ],
-        ).paddingOnly(left: 12.0)),
-        if (!isOutgoingOnly) const Divider(height: 1),
+        ).paddingOnly(
+                left: useDovarekHomeStyle ? 24 : 12.0,
+                right: useDovarekHomeStyle ? 24 : 0)),
+        if (!isOutgoingOnly && !useDovarekHomeStyle) const Divider(height: 1),
         if (!isOutgoingOnly) OnlineStatusWidget()
       ],
     );
@@ -378,16 +441,25 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// UI for the remote ID TextField.
   /// Search for a peer.
   Widget _buildRemoteIDTextField(BuildContext context) {
+    final branded = useDovarekHomeStyle;
     var w = Container(
-      width: 320 + 20 * 2,
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+      width: branded ? 480 : 320 + 20 * 2,
+      padding: branded
+          ? const EdgeInsets.all(24)
+          : const EdgeInsets.fromLTRB(20, 24, 20, 22),
       decoration: BoxDecoration(
+          color: branded ? DovarekHomeTheme.panel : null,
           borderRadius: const BorderRadius.all(Radius.circular(13)),
-          border: Border.all(color: Theme.of(context).colorScheme.background)),
+          border: Border.all(
+              color: branded
+                  ? DovarekHomeTheme.border
+                  : Theme.of(context).colorScheme.background)),
       child: Ink(
         child: Column(
           children: [
-            getConnectionPageTitle(context, false).marginOnly(bottom: 15),
+            getConnectionPageTitle(context, false,
+                    title: branded ? 'Connect to a computer' : null)
+                .marginOnly(bottom: 16),
             Row(
               children: [
                 Expanded(
@@ -454,7 +526,9 @@ class _ConnectionPageState extends State<ConnectionPage>
                           enableSuggestions: false,
                           keyboardType: TextInputType.visiblePassword,
                           focusNode: fieldFocusNode,
-                          style: const TextStyle(
+                          style: branded
+                              ? const TextStyle(fontSize: 16, height: 1.25)
+                              : const TextStyle(
                             fontFamily: 'WorkSans',
                             fontSize: 22,
                             height: 1.4,
@@ -465,11 +539,36 @@ class _ConnectionPageState extends State<ConnectionPage>
                           decoration: InputDecoration(
                               filled: false,
                               counterText: '',
+                              labelText:
+                                  branded ? translate('Enter Remote ID') : null,
+                              floatingLabelBehavior:
+                                  branded ? FloatingLabelBehavior.never : null,
+                              labelStyle: branded
+                                  ? const TextStyle(
+                                      color: DovarekHomeTheme.muted)
+                                  : null,
+                              enabledBorder: branded
+                                  ? OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(
+                                          color: DovarekHomeTheme.muted),
+                                    )
+                                  : null,
+                              focusedBorder: branded
+                                  ? OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(
+                                          color: DovarekHomeTheme.primary,
+                                          width: 2),
+                                    )
+                                  : null,
                               hintText: _idInputFocused.value
                                   ? null
-                                  : translate('Enter Remote ID'),
+                                  : branded
+                                      ? null
+                                      : translate('Enter Remote ID'),
                               contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 15, vertical: 13)),
+                                  horizontal: 16, vertical: 14)),
                           controller: fieldTextEditingController,
                           inputFormatters: [IDTextInputFormatter()],
                           onChanged: (v) {
@@ -551,11 +650,29 @@ class _ConnectionPageState extends State<ConnectionPage>
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(top: 13.0),
+              padding: EdgeInsets.only(top: branded ? 16 : 13),
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                if (branded) const Spacer(),
                 SizedBox(
-                  height: 28.0,
+                  height: branded ? 48 : 28,
+                  width: branded ? 128 : null,
                   child: ElevatedButton(
+                    style: branded
+                        ? ButtonStyle(
+                            backgroundColor: const MaterialStatePropertyAll(
+                                DovarekHomeTheme.primary),
+                            foregroundColor:
+                                const MaterialStatePropertyAll(Colors.white),
+                            shape:
+                                MaterialStatePropertyAll(RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            )),
+                            side: MaterialStateProperty.resolveWith((states) =>
+                                states.contains(MaterialState.focused)
+                                    ? DovarekHomeTheme.focusSide
+                                    : null),
+                          )
+                        : null,
                     onPressed: () {
                       onConnect();
                     },
@@ -564,34 +681,41 @@ class _ConnectionPageState extends State<ConnectionPage>
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  height: 28.0,
-                  width: 28.0,
+                  height: branded ? 48 : 28,
+                  width: branded ? 48 : 28,
                   decoration: BoxDecoration(
                     border: Border.all(color: Theme.of(context).dividerColor),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(branded ? 10 : 8),
                   ),
-                  child: Center(
-                    child: StatefulBuilder(
-                      builder: (context, setState) {
-                        var offset = Offset(0, 0);
-                        return Obx(() => InkWell(
-                              child: _menuOpen.value
+                  child: SizedBox.expand(
+                    child: Builder(
+                      builder: (context) {
+                        return Obx(() => IconButton(
+                              tooltip: 'Connection options',
+                              padding: EdgeInsets.zero,
+                              icon: _menuOpen.value
                                   ? Transform.rotate(
                                       angle: pi,
                                       child: Icon(IconFont.more, size: 14),
                                     )
                                   : Icon(IconFont.more, size: 14),
-                              onTapDown: (e) {
-                                offset = e.globalPosition;
-                              },
-                              onTap: () async {
+                              onPressed: () async {
+                                final box =
+                                    context.findRenderObject() as RenderBox;
+                                final overlay = Overlay.of(context)
+                                    .context
+                                    .findRenderObject() as RenderBox;
+                                final offset = box.localToGlobal(
+                                    Offset(0, box.size.height),
+                                    ancestor: overlay);
                                 _menuOpen.value = true;
                                 final x = offset.dx;
                                 final y = offset.dy;
                                 await mod_menu
                                     .showMenu(
                                   context: context,
-                                  position: RelativeRect.fromLTRB(x, y, x, y),
+                                  position: RelativeRect.fromSize(
+                                      Rect.fromLTWH(x, y, 0, 0), overlay.size),
                                   items: [
                                     (
                                       'Transfer file',

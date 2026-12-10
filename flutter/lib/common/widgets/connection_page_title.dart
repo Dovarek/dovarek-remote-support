@@ -4,20 +4,20 @@ import 'package:get/get.dart';
 
 import '../../common.dart';
 
-Widget getConnectionPageTitle(BuildContext context, bool isWeb) {
+Widget getConnectionPageTitle(BuildContext context, bool isWeb,
+    {String? title}) {
   return Row(
     children: [
       Expanded(
           child: Row(
         children: [
-          AutoSizeText(
-            translate('Control Remote Desktop'),
+          Flexible(
+              child: AutoSizeText(
+            title ?? translate('Control Remote Desktop'),
             maxLines: 1,
-            style: Theme.of(context)
-                .textTheme
-                .titleLarge
-                ?.merge(TextStyle(height: 1)),
-          ).marginOnly(right: 4),
+            style: Theme.of(context).textTheme.titleLarge?.merge(TextStyle(
+                height: 1, fontWeight: title == null ? null : FontWeight.w600)),
+          ).marginOnly(right: 8)),
           Tooltip(
             waitDuration: Duration(milliseconds: 300),
             message: translate(isWeb ? "web_id_input_tip" : "id_input_tip"),

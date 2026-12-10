@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/dovarek_home_theme.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
@@ -51,6 +52,7 @@ class _PeerCardState extends State<_PeerCard>
   final double _cardRadius = 16;
   final double _tileRadius = 5;
   final double _borderWidth = 2;
+  bool _showKeyboardFocus = false;
 
   @override
   Widget build(BuildContext context) {
@@ -62,9 +64,9 @@ class _PeerCardState extends State<_PeerCard>
   Widget gestureDetector({required Widget child}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final peer = super.widget.peer;
-    return GestureDetector(
+    final pointerCard = GestureDetector(
         // Web card actions have their own semantics; preserve pointer double-clicks.
-        excludeFromSemantics: isWebDesktop,
+        excludeFromSemantics: isWebDesktop || useDovarekHomeStyle,
         onDoubleTap: peerTabModel.multiSelectionMode
             ? null
             : () => widget.connect(context, peer.id),
@@ -81,6 +83,40 @@ class _PeerCardState extends State<_PeerCard>
         },
         onLongPress: () => peerTabModel.select(peer),
         child: child);
+    if (!useDovarekHomeStyle) return pointerCard;
+
+    void activate() {
+      if (peerTabModel.multiSelectionMode) {
+        peerTabModel.select(peer);
+      } else {
+        widget.connect(context, peer.id);
+      }
+    }
+
+    return FocusableActionDetector(
+      onShowFocusHighlight: (value) =>
+          setState(() => _showKeyboardFocus = value),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+          activate();
+          return null;
+        }),
+      },
+      child: Semantics(
+        button: true,
+        onTap: activate,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: _showKeyboardFocus
+                ? const Border.fromBorderSide(DovarekHomeTheme.focusSide)
+                : null,
+          ),
+          child: pointerCard,
+        ),
+      ),
+    );
   }
 
   Widget _buildPortrait() {
@@ -140,7 +176,9 @@ class _PeerCardState extends State<_PeerCard>
         : '${peer.username}${peer.username.isNotEmpty && peer.hostname.isNotEmpty ? '@' : ''}${peer.hostname}';
     final greyStyle = TextStyle(
         fontSize: 11,
-        color: Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6));
+        color: useDovarekHomeStyle
+            ? DovarekHomeTheme.muted
+            : Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6));
     final showNote = _showNote(peer);
 
     return Row(
@@ -306,7 +344,9 @@ class _PeerCardState extends State<_PeerCard>
               children: [
                 Expanded(
                   child: Container(
-                    color: str2color('${peer.id}${peer.platform}', 0x7f),
+                    color: useDovarekHomeStyle
+                        ? DovarekHomeTheme.panel
+                        : str2color('${peer.id}${peer.platform}', 0x7f),
                     child: Row(
                       children: [
                         Expanded(
@@ -326,8 +366,10 @@ class _PeerCardState extends State<_PeerCard>
                                       waitDuration: const Duration(seconds: 1),
                                       child: Text(
                                         name,
-                                        style: const TextStyle(
-                                            color: Colors.white70,
+                                        style: TextStyle(
+                                            color: useDovarekHomeStyle
+                                                ? DovarekHomeTheme.text
+                                                : Colors.white70,
                                             fontSize: 12),
                                         textAlign: TextAlign.center,
                                         overflow: TextOverflow.ellipsis,
@@ -345,8 +387,10 @@ class _PeerCardState extends State<_PeerCard>
                                       waitDuration: const Duration(seconds: 1),
                                       child: Text(
                                         peer.note,
-                                        style: const TextStyle(
-                                            color: Colors.white38,
+                                        style: TextStyle(
+                                            color: useDovarekHomeStyle
+                                                ? DovarekHomeTheme.muted
+                                                : Colors.white38,
                                             fontSize: 10),
                                         textAlign: TextAlign.center,
                                         overflow: TextOverflow.ellipsis,
@@ -444,7 +488,7 @@ class _PeerCardState extends State<_PeerCard>
               child: checkbox)
           : checkbox;
     } else {
-      if (isWebDesktop) return _actionMoreWeb(peer);
+      if (isWebDesktop || useDovarekHomeStyle) return _actionMoreAccessible(peer);
       return InkWell(
           child: const Padding(
               padding: EdgeInsets.all(12), child: Icon(Icons.more_vert)),
@@ -489,7 +533,9 @@ class _PeerCardState extends State<_PeerCard>
         return checkbox.marginOnly(right: right);
       }
     } else {
-      return isWebDesktop ? _actionMoreWeb(peer) : _actionMore(peer);
+      return isWebDesktop || useDovarekHomeStyle
+          ? _actionMoreAccessible(peer)
+          : _actionMore(peer);
     }
   }
 
@@ -502,7 +548,7 @@ class _PeerCardState extends State<_PeerCard>
       onPointerUp: (_) => _showPeerMenu(peer.id),
       child: build_more(context));
 
-  Widget _actionMoreWeb(Peer peer) => Semantics(
+  Widget _actionMoreAccessible(Peer peer) => Semantics(
       container: true,
       button: true,
       label: translate('More'),

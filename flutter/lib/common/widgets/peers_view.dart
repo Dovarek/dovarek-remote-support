@@ -187,6 +187,21 @@ class _PeersViewState extends State<_PeersView>
       child: Consumer<Peers>(builder: (context, peers, child) {
         if (peers.peers.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
+          if (isDesktop &&
+              appName == 'Dovarek-Remote-Support' &&
+              widget.peers.loadEvent == LoadEvent.recent) {
+            return const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.history, size: 32, color: MyTheme.brandAccent),
+                  SizedBox(height: 8),
+                  Text('No recent connections yet.',
+                      textAlign: TextAlign.center),
+                ],
+              ),
+            );
+          }
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,

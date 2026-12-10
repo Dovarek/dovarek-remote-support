@@ -38,8 +38,10 @@ pub type Children = Arc<Mutex<(bool, HashMap<(String, String), Child>)>>;
 #[derive(Clone, Debug, Serialize)]
 pub struct UiStatus {
     pub status_num: i32,
-    #[cfg(not(feature = "flutter"))]
+    #[cfg(any(not(feature = "flutter"), windows))]
     pub key_confirmed: bool,
+    #[cfg(all(feature = "flutter", windows))]
+    pub dovarek_network: bool,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub mouse_time: i64,
     #[cfg(not(feature = "flutter"))]
@@ -58,8 +60,10 @@ pub struct LoginDeviceInfo {
 lazy_static::lazy_static! {
     static ref UI_STATUS : Arc<Mutex<UiStatus>> = Arc::new(Mutex::new(UiStatus{
         status_num: 0,
-        #[cfg(not(feature = "flutter"))]
+        #[cfg(any(not(feature = "flutter"), windows))]
         key_confirmed: false,
+        #[cfg(all(feature = "flutter", windows))]
+        dovarek_network: false,
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         mouse_time: 0,
         #[cfg(not(feature = "flutter"))]
@@ -1458,8 +1462,10 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                 }
                                 *UI_STATUS.lock().unwrap() = UiStatus {
                                     status_num: x as _,
-                                    #[cfg(not(feature = "flutter"))]
+                                    #[cfg(any(not(feature = "flutter"), windows))]
                                     key_confirmed: _c,
+                                    #[cfg(all(feature = "flutter", windows))]
+                                    dovarek_network: crate::platform::windows::uses_dovarek_network(),
                                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                                     mouse_time,
                                     #[cfg(not(feature = "flutter"))]
@@ -1512,6 +1518,10 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
             status_num: -1,
             #[cfg(not(feature = "flutter"))]
             key_confirmed,
+            #[cfg(all(feature = "flutter", windows))]
+            key_confirmed: false,
+            #[cfg(all(feature = "flutter", windows))]
+            dovarek_network: false,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             mouse_time,
             #[cfg(not(feature = "flutter"))]

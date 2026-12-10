@@ -2641,7 +2641,9 @@ class _AboutState extends State<_About> {
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
+        child: _Card(title: appName == 'Dovarek-Remote-Support'
+            ? 'About Dovarek Remote Support'
+            : translate('About RustDesk'), children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2661,6 +2663,16 @@ class _AboutState extends State<_About> {
               SelectionArea(
                   child: Text('${translate('ID')}: $myId')
                       .marginSymmetric(vertical: 4.0)),
+              if (appName == 'Dovarek-Remote-Support')
+                TextButton(
+                  onPressed: () => launchUrlString(
+                      'https://github.com/Dovarek/dovarek-remote-support'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                    textStyle: linkStyle,
+                  ),
+                  child: const Text('Based on RustDesk, licensed under AGPL-3.0'),
+                ),
               InkWell(
                   onTap: () {
                     launchUrlString('https://dovarek.com/privacy');
@@ -2678,7 +2690,11 @@ class _AboutState extends State<_About> {
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
               Container(
-                decoration: const BoxDecoration(color: Color(0xFF2c8cff)),
+                decoration: BoxDecoration(
+                  color: appName == 'Dovarek-Remote-Support'
+                      ? MyTheme.brandSecondary
+                      : const Color(0xFF2c8cff),
+                ),
                 padding:
                     const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
                 child: SelectionArea(

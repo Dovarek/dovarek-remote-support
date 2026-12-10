@@ -16,6 +16,8 @@ cert.pfx
 *.bak
 *png
 *svg
+!/flutter/assets/dovarek-wordmark.svg
+!/flutter/assets/dovarek-wordmark-light.svg
 *jpg
 sciter.dll
 **pdb

@@ -3,6 +3,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/desktop/widgets/dovarek_home_theme.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -91,14 +92,30 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
 
   @override
   Widget build(BuildContext context) {
-    final tabWidget = Container(
+    final originalTheme = Theme.of(context);
+    final branded = useDovarekHomeStyle;
+    final tabs = Container(
         child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.background,
+            backgroundColor: branded
+                ? DovarekHomeTheme.background
+                : originalTheme.colorScheme.background,
             body: DesktopTab(
               controller: tabController,
+              chromeHeight:
+                  branded && isWindows && !kUseCompatibleUiMode ? 40 : null,
+              pageViewBuilder: branded
+                  ? (page) => Theme(data: originalTheme, child: page)
+                  : null,
+              showTitle: branded && isWindows,
               tail: Offstage(
                 offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
-                child: ActionIcon(
+                child: branded
+                    ? IconButton(
+                        tooltip: translate('Settings'),
+                        icon: const Icon(Icons.settings_outlined, size: 18),
+                        onPressed: DesktopTabPage.onAddSetting,
+                      )
+                    : ActionIcon(
                   message: 'Settings',
                   icon: IconFont.menu,
                   onTap: DesktopTabPage.onAddSetting,
@@ -106,6 +123,8 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
                 ),
               ),
             )));
+    final tabWidget =
+        branded ? Theme(data: DovarekHomeTheme.data, child: tabs) : tabs;
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(

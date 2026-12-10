@@ -12,12 +12,14 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/widgets/dovarek_home_theme.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_hbb/utils/platform_channel.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -58,13 +60,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (useDovarekHomeStyle) {
+      return Theme(
+        data: DovarekHomeTheme.data,
+        child: Builder(builder: _buildHome),
+      );
+    }
+    return _buildHome(context);
+  }
+
+  Widget _buildHome(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
     return _buildBlock(
         child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         buildLeftPane(context),
-        if (!isIncomingOnly) const VerticalDivider(width: 1),
+        if (!isIncomingOnly && !useDovarekHomeStyle)
+          const VerticalDivider(width: 1),
         if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
       ],
     ));
@@ -80,15 +93,36 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final isOutgoingOnly = bind.isOutgoingOnly();
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
+      if (bind.isCustomClient() && !useDovarekHomeStyle)
         Align(
           alignment: Alignment.center,
           child: loadPowered(context),
         ),
-      Align(
-        alignment: Alignment.center,
-        child: loadLogo(),
-      ),
+      if (useDovarekHomeStyle)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SvgPicture.asset(
+                'assets/dovarek-wordmark-light.svg',
+                width: 176,
+                height: 48,
+                alignment: Alignment.centerLeft,
+                excludeFromSemantics: true,
+              ),
+              const Text('Remote Support',
+                  semanticsLabel: 'Dovarek Remote Support',
+                  style:
+                      TextStyle(color: DovarekHomeTheme.muted, fontSize: 13)),
+            ],
+          ),
+        )
+      else
+        Align(
+          alignment: Alignment.center,
+          child: loadLogo(),
+        ),
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
@@ -124,6 +158,37 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           },
         ).marginOnly(bottom: 6, right: 6)
       ]);
+    }
+    if (useDovarekHomeStyle) {
+      return Container(
+        width: isIncomingOnly ? 280 : 264,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          color: DovarekHomeTheme.background,
+          border: Border(
+            right: BorderSide(color: DovarekHomeTheme.primary, width: 2),
+          ),
+        ),
+        child: SingleChildScrollView(
+          controller: _leftPaneScrollController,
+          child: Column(
+            key: _childKey,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ...children,
+              if (isOutgoingOnly && !bind.isDisableSettings())
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IconButton(
+                    tooltip: translate('Settings'),
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: DesktopTabPage.onAddSetting,
+                  ),
+                ).paddingSymmetric(horizontal: 16),
+            ],
+          ),
+        ),
+      );
     }
     final textColor = Theme.of(context).textTheme.titleLarge?.color;
     return ChangeNotifierProvider.value(
@@ -187,6 +252,23 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   buildIDBoard(BuildContext context) {
     final model = gFFI.serverModel;
+    if (useDovarekHomeStyle) {
+      return _credentialCard(
+        label: translate('ID'),
+        controller: model.serverId,
+        canCopy: (value) =>
+            value.isNotEmpty && value != translate('Generating ...'),
+        copyLabel: 'Copy ID',
+        actions: [
+          if (!bind.isDisableSettings())
+            IconButton(
+              tooltip: translate('Settings'),
+              onPressed: DesktopTabPage.onAddSetting,
+              icon: const Icon(Icons.more_vert),
+            ),
+        ],
+      );
+    }
     return Container(
       margin: const EdgeInsets.only(left: 20, right: 11),
       height: 57,
@@ -294,6 +376,29 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final textColor = Theme.of(context).textTheme.titleLarge?.color;
     final showOneTime = model.approveMode != 'click' &&
         model.verificationMethod != kUsePermanentPassword;
+    if (useDovarekHomeStyle) {
+      return _credentialCard(
+        label: translate('One-time Password'),
+        controller: model.serverPasswd,
+        canCopy: (value) => showOneTime && value.isNotEmpty && value != '-',
+        copyLabel: 'Copy password',
+        actions: [
+          if (showOneTime)
+            IconButton(
+              tooltip: 'New password',
+              icon: const Icon(Icons.refresh),
+              onPressed: () => bind.mainUpdateTemporaryPassword(),
+            ),
+          if (!bind.isDisableSettings())
+            IconButton(
+              tooltip: translate('Change Password'),
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () =>
+                  DesktopSettingPage.switch2page(SettingsTabKey.safety),
+            ),
+        ],
+      );
+    }
     return Container(
       margin: EdgeInsets.only(left: 20.0, right: 16, top: 13, bottom: 13),
       child: Row(
@@ -388,6 +493,22 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   buildTip(BuildContext context) {
     final isOutgoingOnly = bind.isOutgoingOnly();
+    if (useDovarekHomeStyle && !isOutgoingOnly) {
+      return const Padding(
+        padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Your support ID', style: DovarekHomeTheme.heading),
+            SizedBox(height: 8),
+            Text(
+              'Give this ID and password to your Dovarek technician.',
+              style: TextStyle(color: DovarekHomeTheme.muted, height: 1.4),
+            ),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding:
           const EdgeInsets.only(left: 20.0, right: 16, top: 16.0, bottom: 5),
@@ -427,6 +548,81 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
+  Widget _credentialCard({
+    required String label,
+    required TextEditingController controller,
+    required bool Function(String) canCopy,
+    required String copyLabel,
+    required List<Widget> actions,
+  }) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: DovarekHomeTheme.panel,
+        border: Border.all(color: DovarekHomeTheme.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: const TextStyle(color: DovarekHomeTheme.muted)),
+              ),
+              ...actions.map((action) =>
+                  SizedBox(width: 36, height: 36, child: action)),
+            ],
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  readOnly: true,
+                  maxLines: null,
+                  style: const TextStyle(
+                    color: DovarekHomeTheme.text,
+                    fontSize: 28,
+                    letterSpacing: .25,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: label,
+                    floatingLabelBehavior: FloatingLabelBehavior.never,
+                    labelStyle: const TextStyle(color: Colors.transparent),
+                    border: InputBorder.none,
+                    focusedBorder: const UnderlineInputBorder(
+                      borderSide: DovarekHomeTheme.focusSide,
+                    ),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => IconButton(
+                  tooltip: copyLabel,
+                  icon: const Icon(Icons.content_copy_outlined),
+                  onPressed: canCopy(value.text)
+                      ? () {
+                          Clipboard.setData(ClipboardData(text: value.text));
+                          showToast(translate('Copied'));
+                        }
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget buildHelpCards(String updateUrl) {
     if (isWindows &&
         !bind.isDisableInstallation() &&
@@ -456,7 +652,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
       return buildInstallCard(
           "Status",
-          "${translate("new-version-of-{${bind.mainGetAppNameSync()}}-tip")} (${bind.mainGetNewVersion()}).",
+          "${translate("new-version-of-{$appDisplayName}-tip")} (${bind.mainGetNewVersion()}).",
           btnText,
           onPressed,
           closeButton: true,
@@ -476,7 +672,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             () async {
           await rustDeskWinManager.closeAllSubWindows();
           bind.mainGotoInstall();
-        });
+        }, brandedInstall: appName == 'Dovarek-Remote-Support');
       } else if (bind.mainIsInstalledLowerVersion()) {
         return buildInstallCard(
             "Status", "Your installation is lower version.", "Click to upgrade",
@@ -598,10 +794,47 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       String? help,
       String? link,
       bool? closeButton,
-      String? closeOption}) {
+      String? closeOption,
+      bool brandedInstall = false}) {
     if (bind.mainGetBuildinOption(key: kOptionHideHelpCards) == 'Y' &&
         content != 'install_daemon_tip') {
       return const SizedBox();
+    }
+    if (brandedInstall) {
+      return Container(
+        width: double.infinity,
+        margin: EdgeInsets.fromLTRB(12, marginTop, 12, 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: MyTheme.brandSecondary,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: MyTheme.brandAccent.withOpacity(.32)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (content.isNotEmpty) ...[
+              Text(
+                translate(content).replaceAll(appName, appDisplayName),
+                style: const TextStyle(
+                  color: MyTheme.brandAccent,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            FilledButton(
+              onPressed: onPressed,
+              style: FilledButton.styleFrom(
+                backgroundColor: MyTheme.brandPrimary,
+                foregroundColor: Colors.white,
+              ),
+              child: Text(translate(btnText)),
+            ),
+          ],
+        ),
+      );
     }
     void closeCard() async {
       if (closeOption != null) {

@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/view_camera_page.dart';
+import 'package:flutter_hbb/desktop/widgets/dovarek_home_theme.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -238,6 +239,7 @@ int _lastClickTime = 0;
 class DesktopTab extends StatefulWidget {
   final bool showLogo;
   final bool showTitle;
+  final double? chromeHeight;
   final bool showMinimize;
   final bool showMaximize;
   final bool showClose;
@@ -264,6 +266,7 @@ class DesktopTab extends StatefulWidget {
     required this.controller,
     this.showLogo = true,
     this.showTitle = false,
+    this.chromeHeight,
     this.showMinimize = true,
     this.showMaximize = true,
     this.showClose = true,
@@ -528,14 +531,16 @@ class _DesktopTabState extends State<DesktopTab>
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
           final showBottomDivider = _showTabBarBottomDivider(tabType);
+          final height = widget.chromeHeight ?? _kTabBarHeight;
           return SizedBox(
-            height: _kTabBarHeight,
+            height: height,
             child: Column(
               children: [
                 SizedBox(
-                  height:
-                      showBottomDivider ? _kTabBarHeight - 1 : _kTabBarHeight,
-                  child: _buildBar(),
+                  height: showBottomDivider ? height - 1 : height,
+                  child: widget.chromeHeight == null
+                      ? _buildBar()
+                      : _buildDovarekBar(),
                 ),
                 if (showBottomDivider)
                   const Divider(
@@ -653,9 +658,12 @@ class _DesktopTabState extends State<DesktopTab>
                         ),
                         Offstage(
                             offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
-                              style: TextStyle(fontSize: 13),
+                            child: Text(
+                              appDisplayName,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ).marginOnly(left: 2))
                       ]).marginOnly(
                         left: 5,
@@ -709,6 +717,82 @@ class _DesktopTabState extends State<DesktopTab>
         ).paddingOnly(left: 10)
       ],
     );
+  }
+
+  Widget _buildDovarekBar() {
+    return Obx(() {
+      final selected = state.value.selected;
+      final maximized = stateGlobal.isMaximized.value;
+      final canMaximize = showMaximize && !(bind.isIncomingOnly() && isInHomePage());
+      Future<void> maximizeOrRestore() async {
+        stateGlobal.setMaximized(await toggleMaximize(true));
+      }
+
+      return ColoredBox(
+        color: DovarekHomeTheme.background,
+        child: Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => windowManager.startDragging(),
+                onDoubleTap: canMaximize ? maximizeOrRestore : null,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    loadIcon(24),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        appDisplayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: DovarekHomeTheme.text,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (selected > 0)
+              IconButton(
+                tooltip: translate('Home'),
+                icon: const Icon(Icons.home_outlined, size: 18),
+                onPressed: () => controller.jumpTo(0),
+              ),
+            if (selected > 0)
+              IconButton(
+                tooltip: translate('Close tab'),
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => controller.remove(selected),
+              ),
+            if (tail != null) tail!,
+            if (showMinimize)
+              IconButton(
+                tooltip: translate('Minimize'),
+                icon: Icon(IconFont.min, size: _kActionIconSize),
+                onPressed: windowManager.minimize,
+              ),
+            if (showMaximize)
+              IconButton(
+                tooltip: translate(maximized ? 'Restore' : 'Maximize'),
+                icon: Icon(maximized ? IconFont.restore : IconFont.max,
+                    size: _kActionIconSize),
+                onPressed: canMaximize ? maximizeOrRestore : null,
+              ),
+            if (showClose)
+              IconButton(
+                tooltip: translate('Close'),
+                icon: Icon(IconFont.close, size: _kActionIconSize),
+                onPressed: windowManager.close,
+              ),
+          ],
+        ),
+      );
+    });
   }
 }
 

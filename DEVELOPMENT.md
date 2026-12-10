@@ -100,6 +100,112 @@ Linux packaging requires the platform development libraries and package-specific
 the exact runner, toolchain, command, and result for every release build. Do not describe a build
 or test as successful unless it actually completed successfully.
 
+## Local Windows x64 development build
+
+Use a short, writable checkout path such as `C:\Dovarek\dovarek-remote-support` on
+`dovarek-development`. Install 64-bit Git for Windows, Rustup, and Visual Studio
+2022 Build Tools with **Desktop development with C++**, the x64 MSVC toolset,
+the Windows SDK, and **C++ CMake tools for Windows**. Use 64-bit Windows
+PowerShell and WinGet. Network access is needed for the first setup and build.
+The scripts configure the repository's Git author as Dovarek Technologies LLC
+(`support@dovarek.com`).
+Flutter's Windows plugins need permission to create symbolic links. If Flutter
+reports a symlink permission error, use a developer shell with that permission.
+
+From the repository root, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/scripts/setup-dovarek-windows-x64.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/scripts/build-dovarek-windows-x64.ps1
+```
+
+The execution policy applies only to the launched PowerShell process. The setup
+uses Rust 1.75.0 (MSVC x64), LLVM 15.0.6, Flutter 3.24.5, and Flutter 3.22.3
+for bridge generation. It also pins Python 3.12.10, Brotli 1.2.1, NuGet 6.14.0,
+`cargo-expand` 1.0.95, and `flutter_rust_bridge_codegen` 1.80.1. It verifies the
+Flutter archives, the LLVM installer, and the RustDesk Windows engine archive
+by SHA-256. It applies the existing Flutter dropdown compatibility patch to
+the dedicated SDK and uses the checked-in vcpkg baseline
+`9e593bb18ea69cc5095e012465dcd675a822ed0d`. The installer project restores WiX SDK
+and extensions 4.0.5 with NuGet and Visual Studio MSBuild. A global WiX
+command-line installation is unnecessary.
+
+Tool downloads and build-local installations live under `target/windows-tools`
+except for the per-user Python and Rustup installation. The build script
+initializes the Visual Studio x64 environment and sets `RUSTUP_TOOLCHAIN`,
+`FLUTTER_ROOT`, `LIBCLANG_PATH`, `VCPKG_ROOT`, the vcpkg target and host
+triplets, and `PATH` for its process. It checks the Dovarek server defaults in
+the pinned submodule before building.
+
+The build installs `x64-windows-static` native libraries, generates the ignored
+native bridge using the versions from `bridge.yml`, and restores the app
+manifest and lockfile byte-for-byte after generation. The generation step
+temporarily uses the same `extended_text` downgrade and lockfile patch as CI.
+Avoid running other Flutter commands in the same checkout while it runs.
+Use `-BridgeOnly` to generate just the bridge,
+`-SkipBridge` to reuse bindings generated from the same source, or `-SkipMsi`
+to stop after the portable package. Run one build per checkout because vcpkg
+locks its installation directory and bridge generation temporarily edits the
+Flutter manifest.
+
+The script builds a release-mode app and stages the payload under
+`target/dovarek-windows-x64`. The portable executable and MSI use the
+`dovarek-remote-support-<version>-windows-x64` filename prefix. Both are unsigned
+and include `LICENCE`. The script restores the app lockfile after Flutter's
+Windows build because Pub can normalize quotes around Git revisions. The MSI
+preprocessor runs on a fresh staging copy because
+it rewrites WiX sources. It resolves `-d` relative to its own directory, so the
+script passes `../../payload`. Each packaging command must succeed before the
+script copies its artifact and prints its SHA-256. Staging copies remain
+available for troubleshooting.
+
+The older Windows CI log shows successful application compilation and portable
+packing, followed by MSI preprocessing against an incorrect staging path. WiX's
+undefined variables were downstream of that failure. The current workflow
+already uses a corrected relative path and stops on a failed preprocessor.
+After generating local artifacts, validate launch and MSI installation on a
+test Windows profile before exercising attended consent, authorized unattended
+access, and encrypted direct and relay sessions with an authorized test peer.
+Keep the AGPL and RustDesk attribution and provide corresponding source when
+distributing the packages.
+
+The local Windows build of `2db8662a5` produced both 1.0.0 packages using
+Visual Studio Build Tools 17.14 and Windows SDK 10.0.26100.0. The runner reported
+version 1.0.0, and the MSI database contained the branded executable, publisher,
+support address, and AGPL license. WiX completed with validation warnings.
+
+### Windows installation and registration checks
+
+The portable payload runs `rustdesk.exe` from its extraction directory. Built-in
+installation copies the payload and renames the installed executable to
+`Dovarek-Remote-Support.exe` before creating the registry entries, shortcuts, and
+service. The MSI stages the same installed filename. The hyphenated name is
+the Windows application identity. Window titles and the installed product
+display name use Dovarek Remote Support.
+
+For a live registration check, open the application and confirm **Ready ·
+Dovarek Remote Network**. On Windows the label requires a Ready status, a
+confirmed registration key, and Dovarek's registration endpoint as the only
+configured candidate. Run the staged or installed runner with `--get-id` and
+compare its output with the server's registration record. The desktop ID field
+uses the same local IPC getter. Check the Dovarek log under
+`%APPDATA%\Dovarek-Remote-Support\log` for the rendezvous host, port, and
+response latency. Keep remote IDs, passwords, and configuration files out of
+shared logs. The repository configuration check verifies that the compiled
+default list contains only the Dovarek host and that the server public key is
+pinned.
+
+The follow-up Windows test exercised built-in installation from the portable
+package and a separate MSI install. Both produced the branded executable,
+started the Dovarek service, and registered the shortcuts and URL protocol.
+Both uninstallers removed those components and their uninstall records while
+retaining the user profile. The installed service received a registration
+response from `remote.dovarek.com:21116`. The inspected logs contained no public
+RustDesk rendezvous host. Live remote-control sessions were outside this test.
+
+See the [upstream Windows build guide](https://rustdesk.com/docs/en/dev/build/windows/)
+and [upstream Flutter build workflow](https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-build.yml).
+
 ## Missing inputs before branding/release work
 
 - Out-of-band confirmation that the pinned Dovarek rendezvous/relay public key matches production
@@ -155,17 +261,15 @@ Branding assets now integrated:
 - Flutter icon, light/dark logo, SVG fallback, and shared `res/` logo/icon resources.
 - Android launcher, foreground, status icon, and secondary background resources.
 
-The Windows workflow remains intentionally unsigned; code-signing certificate details and secrets
-are still required before public distribution. The workflow has not been executed in this macOS
-environment, so artifact generation, MSI installation, service registration, migration behavior,
-and runtime connectivity remain to be validated on the GitHub Windows runner. iOS icon assets remain
-unchanged because the approved pack does not include an iOS asset catalog.
+The Windows development build is unsigned. Validate MSI installation, service registration,
+migration behavior, and runtime connectivity on a Windows test machine before distribution.
+iOS icon assets remain unchanged because the approved pack does not include an iOS asset catalog.
 
 ## Initial Windows test-build checklist
 
 A successful development build and its follow-up tests should verify:
 
-1. The workflow completes on `windows-2022` and uploads both unsigned artifacts.
+1. The local Windows build produces both unsigned artifacts and records their checksums.
 2. A clean install uses a Dovarek-specific executable, service, install directory, registry root,
    and URL protocol without changing an existing RustDesk installation.
 3. The generated configuration contains `remote.dovarek.com`, ports `21116`/`21117`, and the
@@ -174,8 +278,32 @@ A successful development build and its follow-up tests should verify:
    encryption, file transfer, and multi-monitor behavior are smoke-tested against the operational
    Dovarek server.
 
-No Windows installer or runtime test has been claimed as successful until that workflow run and
-the resulting artifact tests complete.
+### Windows desktop and installer validation
+
+The desktop home window now uses the Dovarek wordmark, branded title bar,
+support ID and password cards, labeled session tabs, and a connection status
+based on rendezvous readiness and key confirmation. The About screen retains
+RustDesk attribution and the AGPL-3.0 notice.
+
+A fresh MSI or built-in installation with incoming support enabled starts the
+Automatic LocalSystem service. Fresh installs clear a stale `stop-service`
+preference. MSI upgrades capture the existing service state before removing
+the previous product and preserve a disabled registration. The Windows Service
+Control Manager restarts the service after unexpected termination at 5, 15,
+and 60 seconds. Users can stop or disable the service, and a portable launch
+can run independently without registering a Windows service.
+
+The Windows x64 release build generated the portable EXE and MSI locally.
+Testing covered both installers, a fresh MSI with a stale stop preference, a
+disabled-service MSI upgrade, MSI and built-in package removal, crash recovery,
+intentional stop and disable, closing and reopening the desktop window, and
+portable launch without an installed service. The final fresh MSI connected
+to Dovarek and displayed a one-time password without manual service startup.
+A regular SCM restart started a new worker. The PC was not rebooted during
+validation.
+
+Flutter 3.24.5 passed 204 tests with two skipped. Static analysis reported no
+errors, one pre-existing unused-import warning, and 80 informational diagnostics.
 
 ## Submodule availability
 
@@ -198,6 +326,11 @@ checkout, validation, or workflow files on `dovarek-development`. The workflow u
 portable and MSI artifacts to the run.
 
 ## macOS development builds
+
+For desktop changes, dispatch `arm64` first on `dovarek-development`, then dispatch
+`x86_64` separately to verify the Intel package. Check the run's commit and both
+artifact archives. The packaging script checks the architecture of the app
+executable and native service before uploading the development packages.
 
 In GitHub Actions, select **Dovarek Remote Support macOS**, choose **Run workflow**, and
 select `dovarek-development`, and choose `arm64` (the default), `x86_64`, or `both`.

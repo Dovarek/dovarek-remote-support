@@ -82,6 +82,34 @@ inline DWORD RemoveService(const wchar_t* name) {
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
 }
 
+inline DWORD StartAndWait(SC_HANDLE service) {
+  if (!StartServiceW(service, 0, nullptr)) {
+    const DWORD error = GetLastError();
+    if (error != ERROR_SERVICE_ALREADY_RUNNING) {
+      return error;
+    }
+  }
+  const ULONGLONG started = GetTickCount64();
+  for (;;) {
+    SERVICE_STATUS status{};
+    if (!QueryServiceStatus(service, &status)) {
+      return GetLastError();
+    }
+    if (status.dwCurrentState == SERVICE_RUNNING) {
+      return ERROR_SUCCESS;
+    }
+    if (status.dwCurrentState != SERVICE_START_PENDING) {
+      return status.dwWin32ExitCode == ERROR_SUCCESS
+                 ? ERROR_SERVICE_NOT_ACTIVE
+                 : status.dwWin32ExitCode;
+    }
+    if (GetTickCount64() - started >= kStopTimeoutMilliseconds) {
+      return ERROR_TIMEOUT;
+    }
+    Sleep(kPollIntervalMilliseconds);
+  }
+}
+
 inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                             bool rollback_on_failure) {
   if (!*executable || wcschr(executable, L'"')) {
@@ -99,7 +127,8 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
-                     SERVICE_START | DELETE, SERVICE_WIN32_OWN_PROCESS,
+                     SERVICE_START | SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG |
+                         DELETE, SERVICE_WIN32_OWN_PROCESS,
                      SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
                      binary_path.c_str(), nullptr,
                      nullptr, nullptr, nullptr, nullptr),
@@ -108,25 +137,33 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   // --after-install can reuse a registration. Preserve its executable and
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
-    service.reset(OpenServiceW(manager.get(), name, SERVICE_START));
+    service.reset(OpenServiceW(manager.get(), name,
+                               SERVICE_START | SERVICE_QUERY_STATUS |
+                                   SERVICE_CHANGE_CONFIG));
   }
   if (!service) {
     return GetLastError();
   }
-  if (StartServiceW(service.get(), 0, nullptr)) {
-    return ERROR_SUCCESS;
-  }
-  const DWORD error = GetLastError();
+  SC_ACTION actions[] = {{SC_ACTION_RESTART, 5000},
+                         {SC_ACTION_RESTART, 15000},
+                         {SC_ACTION_RESTART, 60000}};
+  SERVICE_FAILURE_ACTIONSW recovery{86400, nullptr, nullptr, ARRAYSIZE(actions),
+                                   actions};
+  const DWORD error = ChangeServiceConfig2W(service.get(),
+                                            SERVICE_CONFIG_FAILURE_ACTIONS,
+                                            &recovery)
+                          ? StartAndWait(service.get())
+                          : GetLastError();
   // Only manual Start Service restores stop-service=Y on failure. Other
   // installation paths retain the registration for a later startup attempt.
-  if (rollback_on_failure && created && error != ERROR_SERVICE_ALREADY_RUNNING &&
+  if (rollback_on_failure && created && error != ERROR_SUCCESS &&
       !DeleteService(service.get())) {
     const DWORD rollback_error = GetLastError();
     std::fwprintf(stderr,
                   L"Failed to roll back newly created service: Windows error %lu\n",
                   rollback_error);
   }
-  return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS : error;
+  return error;
 }
 
 inline DWORD RunCommand(int count, wchar_t** args) {

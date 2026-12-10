@@ -660,7 +660,7 @@ extern "system" {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+async fn run_service(arguments: Vec<OsString>) -> ResultType<()> {
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         log::info!("Got service control event: {:?}", control_event);
         match control_event {
@@ -675,6 +675,13 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
 
     // Register system service event handler
     let status_handle = service_control_handler::register(crate::get_app_name(), event_handler)?;
+
+    if arguments.get(1).map(OsString::as_os_str)
+        == Some(std::ffi::OsStr::new("--enable-installed-service"))
+        && !config::is_outgoing_only()
+    {
+        Config::set_option("stop-service".into(), String::new());
+    }
 
     let next_status = ServiceStatus {
         // Should match the one from system service registry
@@ -1665,6 +1672,20 @@ fn get_after_install(
 }
 
 pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> ResultType<()> {
+    let stale_stop = !is_installed()
+        && !config::is_outgoing_only()
+        && Config::get_option("stop-service") == "Y";
+    if stale_stop {
+        Config::set_option("stop-service".into(), String::new());
+    }
+    let result = install_me_inner(options, path, silent, debug);
+    if stale_stop && result.is_err() {
+        Config::set_option("stop-service".into(), "Y".into());
+    }
+    result
+}
+
+fn install_me_inner(options: &str, path: String, silent: bool, debug: bool) -> ResultType<()> {
     // MSI and EXE installations use different registry layouts, so MSI-to-EXE upgrades are not supported.
     let (installed_subkey, _, _, _) = get_install_info();
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
@@ -1818,14 +1839,16 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 chcp 65001
 md \"{path}\"
 {copy_exe}
+{rename_exe}
+if not exist \"{exe}\" exit /b 1
 reg add {subkey} /f
 reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
-reg add {subkey} /f /v DisplayName /t REG_SZ /d \"{app_name}\"
+reg add {subkey} /f /v DisplayName /t REG_SZ /d \"{display_name}\"
 reg add {subkey} /f /v DisplayVersion /t REG_SZ /d \"{version}\"
 reg add {subkey} /f /v Version /t REG_SZ /d \"{version}\"
 reg add {subkey} /f /v BuildDate /t REG_SZ /d \"{build_date}\"
 reg add {subkey} /f /v InstallLocation /t REG_SZ /d \"{path}\"
-reg add {subkey} /f /v Publisher /t REG_SZ /d \"{app_name}\"
+reg add {subkey} /f /v Publisher /t REG_SZ /d \"{publisher}\"
 reg add {subkey} /f /v VersionMajor /t REG_DWORD /d {version_major}
 reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
 reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
@@ -1843,12 +1866,15 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
 {sleep}
     ",
         display_icon = shortcut_icon_location.as_deref().unwrap_or(exe.as_str()),
+        display_name = if app_name == "Dovarek-Remote-Support" { "Dovarek Remote Support" } else { &app_name },
+        publisher = if app_name == "Dovarek-Remote-Support" { "Dovarek Technologies LLC" } else { &app_name },
         nested_exe = escape_nested_cmd_ampersands(&exe),
         version = crate::VERSION.replace("-", "."),
         build_date = crate::BUILD_DATE,
         sleep = if debug { "timeout 300" } else { "" },
         dels = if debug { "" } else { &dels },
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        rename_exe = rename_exe_cmd(&src_exe, &path)?,
         import_config = get_import_config(&exe),
     );
     run_cmds(
@@ -2036,6 +2062,31 @@ pub fn add_recent_document(path: &str) {
 pub fn is_installed() -> bool {
     let (_, _, _, exe) = get_install_info();
     std::fs::metadata(exe).is_ok()
+}
+
+#[cfg(feature = "flutter")]
+pub(crate) fn uses_dovarek_network() -> bool {
+    has_dovarek_rendezvous(&Config::get_rendezvous_servers())
+}
+
+#[cfg(any(feature = "flutter", test))]
+fn has_dovarek_rendezvous(servers: &[String]) -> bool {
+    matches!(servers, [host] if host.eq_ignore_ascii_case("remote.dovarek.com")
+        || host.eq_ignore_ascii_case("remote.dovarek.com:21116"))
+}
+
+#[cfg(test)]
+mod dovarek_network_tests {
+    use super::has_dovarek_rendezvous;
+
+    #[test]
+    fn only_the_dovarek_registration_endpoint_identifies_the_network() {
+        let dovarek = "remote.dovarek.com".to_owned();
+        assert!(has_dovarek_rendezvous(&[dovarek.clone()]));
+        assert!(has_dovarek_rendezvous(&["REMOTE.DOVAREK.COM:21116".into()]));
+        assert!(!has_dovarek_rendezvous(&["remote.dovarek.com:21117".into()]));
+        assert!(!has_dovarek_rendezvous(&[dovarek, "other.example.com".into()]));
+    }
 }
 
 pub fn get_reg(name: &str) -> String {

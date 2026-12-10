@@ -246,7 +246,15 @@ pub fn core_main() -> Option<CoreMainAction> {
         #[cfg(windows)]
         {
             use crate::platform;
-            if args[0] == "--uninstall" {
+            if args[0] == "--enable-installed-service" {
+                if platform::is_installed()
+                    && platform::is_self_service_running()
+                    && !config::is_outgoing_only()
+                {
+                    config::Config::set_option("stop-service".into(), String::new());
+                }
+                return None;
+            } else if args[0] == "--uninstall" {
                 if let Err(err) = platform::uninstall_me(true) {
                     log::error!("Failed to uninstall: {}", err);
                 }

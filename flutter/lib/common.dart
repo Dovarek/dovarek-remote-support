@@ -3064,7 +3064,7 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name = appDisplayName;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
@@ -4243,6 +4243,9 @@ String get appName {
   }
   return _appName;
 }
+
+String get appDisplayName =>
+    appName == 'Dovarek-Remote-Support' ? 'Dovarek Remote Support' : appName;
 
 String getConnectionText(bool secure, bool direct, String streamType) {
   String connectionText;

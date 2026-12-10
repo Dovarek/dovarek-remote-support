@@ -11,6 +11,9 @@ import 'package:provider/provider.dart';
 
 class _OutgoingClient extends Fake implements RustdeskImpl {
   @override
+  String mainGetAppNameSync({dynamic hint}) => 'Dovarek-Remote-Support';
+
+  @override
   bool isOutgoingOnly({dynamic hint}) => true;
   @override
   bool isDisableAb({dynamic hint}) => true;
@@ -29,7 +32,7 @@ class _OutgoingClient extends Fake implements RustdeskImpl {
   @override
   String translate(
           {required String name, required String locale, dynamic hint}) =>
-      '';
+      name;
   @override
   Future<String> mainGetLastRemoteId({dynamic hint}) async => '';
   @override
@@ -51,6 +54,12 @@ void main() {
         child: const Scaffold(body: ConnectionPage()),
       ),
     ));
+    expect(find.text('Connect to a computer'), findsOneWidget);
+    final connect =
+        tester.getRect(find.widgetWithText(ElevatedButton, 'Connect'));
+    final options = tester.getRect(find.byTooltip('Connection options'));
+    expect(options.height, closeTo(connect.height, 2));
+    expect(options.center.dy, connect.center.dy);
     final field = find.descendant(
         of: find.byType(RawAutocomplete<Peer>),
         matching: find.byType(TextField));

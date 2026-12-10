@@ -487,7 +487,11 @@ UINT __stdcall SetPropertyIsServiceRunning(__in MSIHANDLE hInstall)
     MsiGetPropertyW(hInstall, L"PropertyName", szPropertyName, &cchPropertyName);
     WcaLog(LOGMSG_STANDARD, "Try set is service running, property name : \"%ls\"", szPropertyName);
 
-    isRunning = IsServiceRunningW(szAppName);
+    if (IsServiceDisabledW(szAppName)) {
+        MsiSetPropertyW(hInstall, L"ServiceInstallMode", L"disabled");
+    } else {
+        isRunning = IsServiceRunningW(szAppName);
+    }
     MsiSetPropertyW(hInstall, szPropertyName, isRunning ? L"'N'" : L"'Y'");
 
 LExit:
@@ -495,7 +499,6 @@ LExit:
     return WcaFinalize(er);
 }
 
-void TryCreateStartServiceByShell(LPWSTR svcName, LPWSTR svcBinary, LPWSTR szSvcDisplayName);
 UINT __stdcall CreateStartService(__in MSIHANDLE hInstall)
 {
     HRESULT hr = S_OK;
@@ -506,6 +509,7 @@ UINT __stdcall CreateStartService(__in MSIHANDLE hInstall)
     LPWSTR pwzData = NULL;
     LPWSTR svcName = NULL;
     LPWSTR svcBinary = NULL;
+    LPWSTR installMode = NULL;
     wchar_t szSvcDisplayName[500] = { 0 };
     DWORD cchSvcDisplayName = sizeof(szSvcDisplayName) / sizeof(szSvcDisplayName[0]);
 
@@ -524,34 +528,26 @@ UINT __stdcall CreateStartService(__in MSIHANDLE hInstall)
     svcName = svcParams;
     svcBinary = wcschr(svcParams, L';');
     if (svcBinary == NULL) {
+        hr = E_INVALIDARG;
         WcaLog(LOGMSG_STANDARD, "Failed to find binary : %ls", svcParams);
         goto LExit;
     }
     svcBinary[0] = L'\0';
     svcBinary += 1;
+    installMode = wcsrchr(svcBinary, L';');
+    if (!installMode) {
+        hr = E_INVALIDARG;
+        goto LExit;
+    }
+    *installMode++ = L'\0';
 
     hr = StringCchPrintfW(szSvcDisplayName, cchSvcDisplayName, L"%ls Service", svcName);
     ExitOnFailure(hr, "Failed to compose a resource identifier string");
-    if (MyCreateServiceW(svcName, szSvcDisplayName, svcBinary)) {
-        WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is created.", svcName);
-        if (MyStartServiceW(svcName)) {
-            WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is started.", svcName);
-        }
-        else {
-            WcaLog(LOGMSG_STANDARD, "Failed to start service: \"%ls\"", svcName);
-        }
-    }
-    else {
-        WcaLog(LOGMSG_STANDARD, "Failed to create service: \"%ls\"", svcName);
-    }
-
-    if (IsServiceRunningW(svcName)) {
-        WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is running.", svcName);
-    }
-    else {
-        WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is not running, try create and start service by shell", svcName);
-        TryCreateStartServiceByShell(svcName, svcBinary, szSvcDisplayName);
-    }
+    er = ConfigureInstalledServiceW(svcName, szSvcDisplayName, svcBinary,
+        wcscmp(installMode, L"fresh") == 0, wcscmp(installMode, L"disabled") == 0);
+    hr = HRESULT_FROM_WIN32(er);
+    ExitOnFailure(hr, "Failed to configure or start service: %ls, Windows error %lu", svcName, er);
+    WcaLog(LOGMSG_STANDARD, "Service \"%ls\" configured (%ls).", svcName, installMode);
 
 LExit:
     if (pwzData) {
@@ -838,108 +834,6 @@ LExit:
 
     er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
     return WcaFinalize(er);
-}
-
-void TryCreateStartServiceByShell(LPWSTR svcName, LPWSTR svcBinary, LPWSTR szSvcDisplayName)
-{
-    HRESULT hr = S_OK;
-    HINSTANCE hi = 0;
-    wchar_t szNewBin[500] = { 0 };
-    DWORD cchNewBin = sizeof(szNewBin) / sizeof(szNewBin[0]);
-    wchar_t szCmd[800] = { 0 };
-    DWORD cchCmd = sizeof(szCmd) / sizeof(szCmd[0]);
-    SERVICE_STATUS_PROCESS svcStatus;
-    DWORD lastErrorCode = 0;
-    int i = 0;
-    int j = 0;
-
-    WcaLog(LOGMSG_STANDARD, "TryCreateStartServiceByShell, service: %ls", svcName);
-
-    TryStopDeleteServiceByShell(svcName);
-    // Do not check the result here
-
-    i = 0;
-    j = 0;
-    // svcBinary is a string with double quotes, we need to escape it for shell arguments.
-    // It is original used for `CreateServiceW`.
-    // eg. "C:\Program Files\MyApp\MyApp.exe" --service -> \"C:\Program Files\MyApp\MyApp.exe\" --service
-    while (true) {
-        if (svcBinary[j] == L'"') {
-            szNewBin[i] = L'\\';
-            i += 1;
-            if (i >= cchNewBin) {
-                WcaLog(LOGMSG_STANDARD, "Failed to copy bin for service: %ls, buffer is not enough", svcName);
-                return;
-            }
-            szNewBin[i] = L'"';
-        }
-        else {
-            szNewBin[i] = svcBinary[j];
-        }
-        if (svcBinary[j] == L'\0') {
-            break;
-        }
-        i += 1;
-        j += 1;
-        if (i >= cchNewBin) {
-            WcaLog(LOGMSG_STANDARD, "Failed to copy bin for service: %ls, buffer is not enough", svcName);
-            return;
-        }
-    }
-
-    hr = StringCchPrintfW(szCmd, cchCmd, L"create %ls binpath= \"%ls\" start= auto DisplayName= \"%ls\"", svcName, szNewBin, szSvcDisplayName);
-    if (FAILED(hr)) {
-        WcaLog(LOGMSG_STANDARD, "Failed to make command: %ls", svcName);
-        return;
-    }
-    hi = ShellExecuteW(NULL, L"open", L"sc", szCmd, NULL, SW_HIDE);
-    if ((int)hi <= 32) {
-        WcaLog(LOGMSG_STANDARD, "Failed to create service with shell : %d, last error: 0x%02X.", (int)hi, GetLastError());
-    }
-    else {
-        WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is created with shell.", svcName);
-    }
-
-    // Query and log if the service is running.
-    for (int k = 0; k < 10; ++k) {
-        if (!QueryServiceStatusExW(svcName, &svcStatus)) {
-            lastErrorCode = GetLastError();
-            if (lastErrorCode == ERROR_SERVICE_DOES_NOT_EXIST) {
-                if (k == 29) {
-                    WcaLog(LOGMSG_STANDARD, "Failed to query service status: \"%ls\", service is not found.", svcName);
-                    return;
-                }
-                else {
-                    Sleep(100);
-                    continue;
-                }
-            }
-            // Break if the service exists.
-            WcaLog(LOGMSG_STANDARD, "Failed to query service status: \"%ls\", error: 0x%02X.", svcName, lastErrorCode);
-            break;
-        }
-        else {
-            if (svcStatus.dwCurrentState == SERVICE_RUNNING) {
-                WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is running.", svcName);
-                return;
-            }
-            WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is not running.", svcName);
-            break;
-        }
-    }
-
-    hr = StringCchPrintfW(szCmd, cchCmd, L"/c sc start %ls", svcName);
-    if (FAILED(hr)) {
-        WcaLog(LOGMSG_STANDARD, "Failed to make command: %ls", svcName);
-        return;
-    }
-    hi = ShellExecuteW(NULL, L"open", L"cmd.exe", szCmd, NULL, SW_HIDE);
-    if ((int)hi <= 32) {
-        WcaLog(LOGMSG_STANDARD, "Failed to start service with shell : %d, last error: 0x%02X.", (int)hi, GetLastError());
-    }
-    else {
-        WcaLog(LOGMSG_STANDARD, "Service \"%ls\" is started with shell.", svcName);
-    }
 }
 
 void TryStopDeleteServiceByShell(LPWSTR svcName)
