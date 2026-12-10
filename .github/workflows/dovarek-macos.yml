@@ -136,41 +136,16 @@ jobs:
           args=(--flutter --hwcodec --unix-file-copy-paste)
           if [[ "$ARCH" == arm64 ]]; then
             args+=(--screencapturekit)
+          else
+            # Rust 1.81 links with -nodefaultlibs, so Clang does not add compiler-rt for FFmpeg's availability checks.
+            compiler_rt=$(xcrun clang -arch x86_64 --print-libgcc-file-name)
+            lipo "$compiler_rt" -verify_arch x86_64
+            export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' '-C' "link-arg=$compiler_rt")"
           fi
           python3 build.py "${args[@]}"
 
       - name: Validate and package the app
-        run: |
-          app="flutter/build/macos/Build/Products/Release/$APP_ID.app"
-          contents="$app/Contents"
-          plist="$contents/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.dovarek.remote-support
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = "$APP_ID"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$plist")" = dovarek-remote-support
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" = "Dovarek Remote Support"
-          copyright=$(/usr/libexec/PlistBuddy -c 'Print :NSHumanReadableCopyright' "$plist")
-          [[ "$copyright" == *"Dovarek Technologies LLC"* && "$copyright" == *"RustDesk"* ]]
-          test -s "$contents/Resources/AppIcon.icns"
-          lipo -verify_arch "$ARCH" "$contents/MacOS/$APP_ID"
-          lipo -verify_arch "$ARCH" "$contents/MacOS/service"
-          cp LICENCE "$contents/Resources/LICENCE"
-
-          # Refresh the ad hoc seal after adding the service and license to the Xcode bundle.
-          codesign --force --sign - "$contents/MacOS/service"
-          codesign --force --options runtime --sign - --entitlements flutter/macos/Runner/Release.entitlements "$app"
-          codesign --verify --deep --strict "$app"
-
-          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
-          artifact="dovarek-remote-support-${version}-macos-${ARCH}"
-          mkdir -p dist
-          ditto -c -k --keepParent "$app" "dist/$artifact-app.zip"
-
-          staging=$(mktemp -d "$RUNNER_TEMP/dovarek-dmg.XXXXXX")
-          ditto "$app" "$staging/$APP_ID.app"
-          ln -s /Applications "$staging/Applications"
-          hdiutil create -volname "Dovarek Remote Support" -srcfolder "$staging" \
-            -format UDZO "dist/$artifact.dmg"
-          hdiutil verify "dist/$artifact.dmg"
+        run: bash .github/scripts/package-dovarek-macos.sh
 
       - name: Upload development artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -267,10 +267,36 @@ required bridge. Jobs download the bridge from their own workflow run. When reru
 failed jobs on the same commit, GitHub can reuse the successful bridge job's artifact while
 it remains available. A new run regenerates the bindings for its source revision.
 
-A local Apple Silicon build is practical once full Xcode is installed and selected.
-Command Line Tools alone cannot run the Flutter macOS Xcode build. Check `xcodebuild -version`
-and `flutter doctor -v`, then match CI's Flutter, Rust, CocoaPods and native build dependencies,
-including the pinned vcpkg baseline. Use a disposable checkout for the Flutter 3.44 source
-patches. Download the matching `bridge-artifact-flutter-3.44` from a successful run for the
-same commit and unpack it at the repository root. Use the macOS workflow's arm64 setup
-and build commands to produce the app locally.
+The Windows MSI preprocessor resolves its distribution argument relative to `res/msi`.
+Run it from that directory with `-d ../../dovarek-dist` after staging
+`Dovarek-Remote-Support.exe`. Its generated WiX variables must exist before NuGet restore
+and MSBuild. The workflow stops if any of those commands fails. Both Windows packages
+include the repository’s AGPL license in the application payload.
+
+### Local Apple Silicon build
+
+Use a disposable recursive checkout and a Flutter SDK dedicated to this build. The script
+applies compatibility patches there. It requires these dependencies:
+
+- Full Xcode, selected with `DEVELOPER_DIR` or `xcode-select` and initialized by opening it once.
+  Xcode 26.6 matches the runner in the Intel failure log and runs on macOS 26.6.2.
+  [Apple Xcode downloads](https://developer.apple.com/xcode/resources/)
+- Flutter 3.44.9 stable for macOS ARM64. The official release manifest lists SHA-256
+  `9b5849dec51d5f6f9ee55f5e8fb67d07236369e2f5ab4c834a9a81d96f826dc0`.
+  [Flutter SDK archive](https://docs.flutter.dev/install/archive)
+- Rustup with Rust 1.81.0, Python 3, and an authenticated GitHub CLI. The script downloads
+  `bridge-artifact-flutter-3.44` from the supplied run and verifies that the run's commit
+  matches the source checkout.
+- Homebrew packages `llvm pkgconf gnu-sed cocoapods cmake ninja`, and a vcpkg checkout at
+  `9e593bb18ea69cc5095e012465dcd675a822ed0d` bootstrapped with `-disableMetrics`.
+
+Set `FLUTTER_ROOT` and `VCPKG_ROOT` to those installation directories. From the checkout
+root, run `bash .github/scripts/build-dovarek-macos-arm64.sh <run-id>`. The script uses the
+lockfile and `arm64-osx` dependencies. It produces the application bundle in
+`flutter/build/macos/Build/Products/Release` and the ad hoc signed app ZIP and DMG
+in `dist/`.
+
+On Intel macOS, the FFmpeg VideoToolbox objects use Clang's availability-check
+helper. Rust 1.81 passes `-nodefaultlibs`, so the macOS development workflow
+explicitly links the compiler runtime archive reported by the selected Xcode's
+Clang. The Intel deployment target and hardware codec features stay in place.

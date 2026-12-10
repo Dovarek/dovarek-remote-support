@@ -128,6 +128,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path .\dovarek-dist | Out-Null
           Copy-Item .\flutter\build\windows\x64\runner\Release\* .\dovarek-dist -Recurse -Force
           Copy-Item .\target\release\deps\dylib_virtual_display.dll .\dovarek-dist -Force
+          Copy-Item .\LICENCE .\dovarek-dist -Force
           if (-not (Test-Path .\dovarek-dist\rustdesk.exe)) { throw 'Expected native executable was not produced' }
 
       - name: Build portable executable
@@ -144,15 +145,18 @@ jobs:
         uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3.0.0
 
       - name: Build MSI installer
+        working-directory: res/msi
         shell: powershell
         run: |
-          python3 .\res\msi\preprocess.py --arp --app-name "${{ env.APP_ID }}" --display-name "Dovarek Remote Support" --manufacturer "Dovarek Technologies LLC" -d .\dovarek-dist
-          nuget restore .\res\msi\msi.sln
-          Push-Location .\res\msi
+          python3 .\preprocess.py --arp --app-name "$env:APP_ID" --display-name "Dovarek Remote Support" --manufacturer "Dovarek Technologies LLC" -d ../../dovarek-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget restore msi.sln
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $msi = Get-ChildItem .\Package\bin\*\Release\en-us\Package.msi | Select-Object -First 1
-          Pop-Location
-          Copy-Item $msi.FullName .\dovarek-remote-support-${{ env.VERSION }}-windows-x64.msi
+          if (-not $msi) { throw 'MSBuild did not produce Package.msi' }
+          Copy-Item -LiteralPath $msi.FullName -Destination "../../dovarek-remote-support-${env:VERSION}-windows-x64.msi"
 
       - name: Upload unsigned artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
