@@ -80,6 +80,21 @@ jobs:
           unzip -q nasm-2.16.03-macosx.zip
           echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
 
+      - name: Build pinned NASM on Apple Silicon
+        if: matrix.arch == 'arm64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz \
+            --output nasm-2.16.03.tar.xz
+          echo "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148  nasm-2.16.03.tar.xz" | shasum -a 256 -c -
+          tar -xf nasm-2.16.03.tar.xz
+          cd nasm-2.16.03
+          ./configure
+          make -j "$(sysctl -n hw.ncpu)" nasm
+          lipo ./nasm -verify_arch arm64
+          echo "$PWD" >> "$GITHUB_PATH"
+
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:

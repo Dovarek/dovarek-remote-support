@@ -11,7 +11,7 @@ fi
 test "$(uname -m)" = arm64
 xcodebuild -version
 xcrun --sdk macosx --show-sdk-version
-for tool in brew cargo cmake gh gsed ninja pkg-config pod python3 rustc; do
+for tool in brew cargo cmake gh gsed nasm ninja pkg-config pod python3 rustc; do
   command -v "$tool" >/dev/null || { printf 'Missing build dependency: %s\n' "$tool" >&2; exit 1; }
 done
 

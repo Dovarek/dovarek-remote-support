@@ -304,6 +304,10 @@ validation.
 
 Flutter 3.24.5 passed 204 tests with two skipped. Static analysis reported no
 errors, one pre-existing unused-import warning, and 80 informational diagnostics.
+The focused Windows Rust rendezvous regression passed. The serial Rust library
+suite passed 288 tests and failed one installer file-permission test, which
+also failed on the previous commit. The initial parallel run also saw an
+intermittent saved-password test failure that passed on the serial rerun.
 
 ## Submodule availability
 
@@ -422,6 +426,9 @@ applies compatibility patches there. It requires these dependencies:
   matches the source checkout.
 - Homebrew packages `llvm pkgconf gnu-sed cocoapods cmake ninja`, and a vcpkg checkout at
   `9e593bb18ea69cc5095e012465dcd675a822ed0d` bootstrapped with `-disableMetrics`.
+- NASM 2.16.03 on `PATH` for the vcpkg AOM port. The Apple Silicon workflow builds
+  the checksum-pinned NASM source natively. The Intel workflow uses its existing
+  pinned macOS archive.
 
 Set `FLUTTER_ROOT` and `VCPKG_ROOT` to those installation directories. From the checkout
 root, run `bash .github/scripts/build-dovarek-macos-arm64.sh <run-id>`. The script uses the
