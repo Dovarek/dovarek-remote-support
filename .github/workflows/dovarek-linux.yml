@@ -434,7 +434,13 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dovarek-remote-support-linux-x86_64
-          path: rustdesk-${{ env.VERSION }}-x86_64.deb
+          # Glob, not the env.VERSION name: build.py names the deb from
+          # Cargo.toml, and the hardcoded rustdesk-1.5.5-x86_64.deb matched
+          # nothing on the first run (Dec 15 2026) -- the upload warned and
+          # silently produced no artifact. Same glob the libdrmtap check
+          # step above already uses.
+          path: rustdesk-*-x86_64.deb
+          if-no-files-found: error
 
       # only x86_64 for arch since we can not find newest arm64 docker image to build
       # old arch image does not make sense for arch since it is "arch" which always update to date
