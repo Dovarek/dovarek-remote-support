@@ -11,8 +11,11 @@ name: Update webpki-roots
 # branch, to run CI on it.
 
 on:
-  schedule:
-    - cron: "0 3 * * 1"
+  # Dovarek (D5, Dec 15 2026): upstream weekly schedule disabled (inherited
+  # scheduled workflow; Dovarek refreshes roots deliberately, not on a timer).
+  # Re-enable by uncommenting the schedule.
+  #schedule:
+  #  - cron: "0 3 * * 1"
   workflow_dispatch:
 
 # A manual dispatch overlapping the weekly run would race it force-pushing
