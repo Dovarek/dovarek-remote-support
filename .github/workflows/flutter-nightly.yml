@@ -1,9 +1,12 @@
 name: Flutter Nightly Build
 
 on:
-  schedule:
-    # schedule build every night
-    - cron: "0 0 * * *"
+  # Dovarek (D5, Dec 15 2026): upstream nightly schedule disabled. This inherited
+  # workflow can never succeed in the fork (it expects upstream's repo context)
+  # and emailed a failure every night. Re-enable by uncommenting the schedule.
+  #schedule:
+  #  # schedule build every night
+  #  - cron: "0 0 * * *"
   workflow_dispatch:
 
 jobs:
