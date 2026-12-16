@@ -24,6 +24,10 @@ env:
   APP_ID: Dovarek-Remote-Support
   RUST_VERSION: "1.81"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  # Homebrew's auto-update git fetch can stall indefinitely on hosted runners
+  # (observed Dec 16, 2026: the deps step hung 2.5h+). Never auto-update.
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
 
 jobs:
   generate-bridge:
@@ -61,9 +65,12 @@ jobs:
           path: ./
 
       - name: Install build dependencies
+        timeout-minutes: 30
         run: |
           test "$(uname -m)" = "$ARCH"
-          brew install llvm
+          if [ ! -x "$(brew --prefix llvm)/bin/llvm-config" ]; then
+            brew install llvm
+          fi
           if ! command -v pkg-config >/dev/null; then
             brew install pkg-config
           fi
