@@ -68,13 +68,23 @@ jobs:
         timeout-minutes: 30
         run: |
           test "$(uname -m)" = "$ARCH"
-          if [ ! -x "$(brew --prefix llvm)/bin/llvm-config" ]; then
-            brew install llvm
-          fi
+          # bindgen only needs a libclang. Homebrew's llvm has no bottle on
+          # the macOS 26 runner images, so `brew install llvm` source-builds
+          # its whole dependency tree for hours (Dec 16, 2026 runs). Use the
+          # libclang that ships with the runner's Command Line Tools / Xcode.
+          for d in \
+            "/Library/Developer/CommandLineTools/usr/lib" \
+            "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" \
+            "$(brew --prefix llvm 2>/dev/null)/lib"; do
+            if [ -e "$d/libclang.dylib" ]; then
+              echo "LIBCLANG_PATH=$d" >> "$GITHUB_ENV"
+              echo "Using libclang from $d"
+              break
+            fi
+          done
           if ! command -v pkg-config >/dev/null; then
             brew install pkg-config
           fi
-          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
 
       - name: Install pinned NASM on Intel
         if: matrix.arch == 'x86_64'
