@@ -16,6 +16,10 @@
 //!   `dovarek-enrollment-code.txt` in the config directory.
 //! - ALL errors are swallowed (logged at info/warn). Registration must never
 //!   delay or break rendezvous/service function.
+//! - The registration payload NEVER carries a device password (Decision 13).
+//!   The only password handling here is local: the `--register` enrollment
+//!   path generates a permanent password on the device itself when none is
+//!   set, and hands it to the caller to surface exactly once.
 
 use hbb_common::{config::Config, log};
 use std::{
@@ -198,6 +202,28 @@ fn register_once_inner() -> Result<String, String> {
         "registered id {} (company_assigned={}, enrollment={})",
         id, company_assigned, enrollment
     ))
+}
+
+/// Enrollment step for the `--register` installer path only (Decision 13):
+/// when the device has no permanent password yet, generate a strong one
+/// locally with the client's own generator and set it as the permanent
+/// password. Returns the generated password so the caller can surface it
+/// ONCE for the customer/Jason to keep; it is never transmitted to any
+/// server and never logged. Returns None when a password already exists,
+/// when changing it is disabled, or when the set is refused. The automatic
+/// service registration path never calls this.
+pub fn generate_permanent_password_if_unset() -> Option<String> {
+    if Config::has_permanent_password() || Config::is_disable_change_permanent_password() {
+        return None;
+    }
+    let password = Config::get_auto_password(16);
+    if Config::set_permanent_password(&password) {
+        log::info!("dovarek register: generated a permanent password for this device");
+        Some(password)
+    } else {
+        log::warn!("dovarek register: permanent password generation was refused");
+        None
+    }
 }
 
 /// Called on every successful register-peer response. Spawns a background

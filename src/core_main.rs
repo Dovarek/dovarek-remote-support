@@ -485,6 +485,14 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--register" {
             println!("{}", crate::dovarek_register::register_once());
+            if let Some(password) =
+                crate::dovarek_register::generate_permanent_password_if_unset()
+            {
+                println!(
+                    "Permanent password for this device (shown once, save it now): {}",
+                    password
+                );
+            }
             return None;
         } else if args[0] == "--set-id" {
             if is_cli_setting_change_disabled() {
