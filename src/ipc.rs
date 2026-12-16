@@ -998,6 +998,13 @@ async fn handle(data: Data, stream: &mut Connection) {
                     } else {
                         "N".to_owned()
                     });
+                } else if name == "dovarek-device-token-set" {
+                    // Presence only: the token itself never travels over IPC.
+                    value = Some(if crate::dovarek_register::has_device_token() {
+                        "Y".to_owned()
+                    } else {
+                        "N".to_owned()
+                    });
                 } else if name == "permanent-password-is-preset" {
                     value = Some(if Config::is_using_preset_password() {
                         "Y".to_owned()
@@ -1093,6 +1100,13 @@ async fn handle(data: Data, stream: &mut Connection) {
                     crate::audio_service::set_voice_call_input_device(Some(value), true);
                 } else if name == "unlock-pin" {
                     Config::set_unlock_pin(&value);
+                } else if name == "dovarek-device-token" {
+                    // Explicitly ACK/NACK like "permanent-password", so the
+                    // elevated --register CLI knows the token reached the
+                    // service's own configuration.
+                    updated = crate::dovarek_register::store_device_token(&value);
+                    let ack = if updated { "Y" } else { "N" }.to_owned();
+                    allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
                 } else {
                     return;
                 }
@@ -1937,6 +1951,32 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
     } else {
         bail!("Changing permanent password was rejected by daemon");
     }
+}
+
+pub fn has_dovarek_device_token() -> bool {
+    match get_config("dovarek-device-token-set") {
+        Ok(Some(v)) => v.trim() == "Y",
+        _ => false,
+    }
+}
+
+pub fn set_dovarek_device_token(v: String) -> bool {
+    set_dovarek_device_token_with_ack(v).unwrap_or(false)
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn set_dovarek_device_token_with_ack(v: String) -> ResultType<bool> {
+    // Mirrors set_permanent_password_with_ack: the daemon ACKs the write, so
+    // the caller knows the token was stored in the service's configuration.
+    let ms_timeout = 1_000;
+    let mut c = connect(ms_timeout, "").await?;
+    c.send_config("dovarek-device-token", v).await?;
+    if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
+        if name2 == "dovarek-device-token" {
+            return Ok(v.trim() == "Y");
+        }
+    }
+    Ok(false)
 }
 
 #[tokio::main(flavor = "current_thread")]
