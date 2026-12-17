@@ -12,8 +12,11 @@
 //!   `DovarekRemoteSupport.token` in the config directory (0600 on unix) and
 //!   presented on every later write. The token is never logged.
 //! - Enrollment code: env var `DOVAREK_ENROLLMENT_CODE`, else the first
-//!   line of `dovarek-enrollment-code.txt` in the config directory. First
-//!   registration consults it only while no token file exists; the
+//!   line of `dovarek-enrollment-code.txt` in the config directory, else
+//!   the same file beside the executable — the MSI's enrollment step
+//!   stores the code entered in the wizard there at install time, so a
+//!   fresh install enrolls at first service start with nobody present.
+//!   First registration consults it only while no token file exists; the
 //!   `--register` path also presents it for already-registered devices
 //!   via the registry's bind mode, so a code presented after an
 //!   unassigned self-registration still files the device.
@@ -212,14 +215,7 @@ fn record_registration_enrollment(company_assigned: bool, enrollment: &str) {
     }
 }
 
-fn read_enrollment_code() -> Option<String> {
-    if let Ok(code) = std::env::var(ENROLLMENT_ENV_VAR) {
-        let code = code.trim().to_owned();
-        if !code.is_empty() {
-            return Some(code);
-        }
-    }
-    let path = Config::path(ENROLLMENT_FILE_NAME);
+fn code_from_file(path: &std::path::Path) -> Option<String> {
     let contents = std::fs::read_to_string(path).ok()?;
     let code = contents.lines().next()?.trim().to_owned();
     if code.is_empty() {
@@ -229,10 +225,37 @@ fn read_enrollment_code() -> Option<String> {
     }
 }
 
+/// Where the MSI's enrollment step stores the code it collected: beside
+/// the installed executable, the one location the installer can write
+/// that the service (which runs from the same folder) can later read
+/// and delete, whatever profile either side runs under.
+fn install_dir_enrollment_code_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.parent().map(|dir| dir.join(ENROLLMENT_FILE_NAME))
+}
+
+fn read_enrollment_code() -> Option<String> {
+    if let Ok(code) = std::env::var(ENROLLMENT_ENV_VAR) {
+        let code = code.trim().to_owned();
+        if !code.is_empty() {
+            return Some(code);
+        }
+    }
+    if let Some(code) = code_from_file(&Config::path(ENROLLMENT_FILE_NAME)) {
+        return Some(code);
+    }
+    if let Some(path) = install_dir_enrollment_code_path() {
+        return code_from_file(&path);
+    }
+    None
+}
+
 fn delete_enrollment_code_file() {
     // Best effort: the code has done its job once the company is assigned.
-    let path = Config::path(ENROLLMENT_FILE_NAME);
-    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(Config::path(ENROLLMENT_FILE_NAME));
+    if let Some(path) = install_dir_enrollment_code_path() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// What one registration POST established. `summary` is the historical

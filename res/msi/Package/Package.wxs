@@ -12,6 +12,11 @@
 
 		<PropertyRef Id="AddRemovePropertiesFile" />
 
+		<!-- Dovarek enrollment code, entered in the wizard's enrollment
+		     step or passed as msiexec ENROLLCODE=... Secure so it survives
+		     into the execute sequence under elevation. -->
+		<Property Id="ENROLLCODE" Secure="yes" />
+
 		<Media Id="1" Cabinet="cab1.cab" EmbedCab="yes" CompressionLevel="high" />
 		<!--$Media2Start$-->
 		<!-- preprocess.py in template mode adds a second cabinet here, holding only
@@ -40,6 +45,12 @@
 			<!--<InstallValidate Condition="NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE )" />-->
 			<!--Only do InstallValidate if is Install-->
 			<InstallValidate Condition="NOT Installed" />
+
+			<!-- Dovarek: store the wizard's enrollment code beside the exe
+			     before the service is created/started, so the app's first
+			     start enrolls itself under the company. -->
+			<Custom Action="StoreEnrollCode.SetParam" Before="StoreEnrollCode" Condition="NOT Installed AND ENROLLCODE" />
+			<Custom Action="StoreEnrollCode" Before="CreateStartService" Condition="NOT Installed AND ENROLLCODE" />
 
 		</InstallExecuteSequence>
 

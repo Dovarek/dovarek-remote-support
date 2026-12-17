@@ -990,3 +990,300 @@ LExit:
     er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
     return WcaFinalize(er);
 }
+
+// ---------------------------------------------------------------------------
+// Dovarek enrollment-code actions.
+//
+// ValidateEnrollCode (immediate, install UI): POSTs the code in the
+// ENROLLCODE property to the Dovarek registry's validate-only mode
+// (remote-register.php, mode "validate") and reports through properties
+// the enrollment dialog reads:
+//   ENROLLVALID   "1" when the registry accepted the code
+//   ENROLLCOMPANY the company the machine will be filed under
+//   ENROLLNETWARN "1" when the registry could not be reached (or its
+//                 answer was unintelligible) — setup may continue; the
+//                 stored code enrolls the app on its own
+//   ENROLLSTATUS  the plain-language outcome, shown in a result dialog
+// It returns ERROR_SUCCESS on every outcome: a rejected code is a normal
+// result the wizard handles, not an installation failure.
+//
+// StoreEnrollCode (deferred): CustomActionData is "<code>|<install
+// folder>" (the '|' delimiter follows the InstallPrinter precedent — it
+// cannot occur in a code or a Windows path). Writes the code to
+// dovarek-enrollment-code.txt in the install folder, where the app's
+// first service start finds and consumes it (see
+// src/dovarek_register.rs). Sequenced before CreateStartService so the
+// file exists before the service first runs. A write failure fails the
+// installation: proceeding without the stored code would strand the
+// machine unenrolled, which is exactly what this flow exists to prevent.
+// ---------------------------------------------------------------------------
+
+#include <winhttp.h>
+#pragma comment(lib, "winhttp.lib")
+
+namespace
+{
+    std::wstring DovarekTrim(const std::wstring& value)
+    {
+        std::wstring::size_type first = 0;
+        while (first < value.size() && iswspace(value[first])) first++;
+        std::wstring::size_type last = value.size();
+        while (last > first && iswspace(value[last - 1])) last--;
+        return value.substr(first, last - first);
+    }
+
+    void DovarekSetProp(MSIHANDLE hInstall, LPCWSTR name, const std::wstring& value)
+    {
+        MsiSetPropertyW(hInstall, name, value.c_str());
+    }
+
+    std::string DovarekJsonEscape(const std::wstring& value)
+    {
+        std::string out;
+        for (wchar_t c : value) {
+            if (c == L'"') out += "\\\"";
+            else if (c == L'\\') out += "\\\\";
+            else if (c < 0x20 || c > 0x7E) {
+                char buf[8];
+                sprintf_s(buf, "\\u%04x", static_cast<unsigned int>(c));
+                out += buf;
+            } else {
+                out += static_cast<char>(c);
+            }
+        }
+        return out;
+    }
+
+    // Extract the string value of "key" from a flat JSON object. Handles
+    // the escapes PHP's json_encode produces (\" \\ \/ and \uXXXX).
+    bool DovarekJsonStringValue(const std::string& json, const char* key, std::wstring& value)
+    {
+        std::string needle = "\"";
+        needle += key;
+        needle += "\"";
+        std::string::size_type pos = json.find(needle);
+        if (pos == std::string::npos) return false;
+        pos = json.find(':', pos + needle.size());
+        if (pos == std::string::npos) return false;
+        pos++;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) pos++;
+        if (pos >= json.size() || json[pos] != '"') return false;
+        pos++;
+        value.clear();
+        while (pos < json.size() && json[pos] != '"') {
+            char c = json[pos];
+            if (c == '\\' && pos + 1 < json.size()) {
+                char esc = json[pos + 1];
+                switch (esc) {
+                case 'n': value += L'\n'; pos += 2; break;
+                case 't': value += L'\t'; pos += 2; break;
+                case 'r': value += L'\r'; pos += 2; break;
+                case 'u': {
+                    if (pos + 5 < json.size()) {
+                        unsigned int cp = 0;
+                        bool okHex = true;
+                        for (int i = 0; i < 4; i++) {
+                            char h = json[pos + 2 + i];
+                            cp <<= 4;
+                            if (h >= '0' && h <= '9') cp += static_cast<unsigned int>(h - '0');
+                            else if (h >= 'a' && h <= 'f') cp += static_cast<unsigned int>(h - 'a' + 10);
+                            else if (h >= 'A' && h <= 'F') cp += static_cast<unsigned int>(h - 'A' + 10);
+                            else { okHex = false; break; }
+                        }
+                        if (okHex) {
+                            value += static_cast<wchar_t>(cp);
+                            pos += 6;
+                            break;
+                        }
+                    }
+                    value += L'?';
+                    pos += 2;
+                    break;
+                }
+                default: value += static_cast<wchar_t>(esc); pos += 2; break;
+                }
+            } else {
+                value += static_cast<wchar_t>(static_cast<unsigned char>(c));
+                pos++;
+            }
+        }
+        return true;
+    }
+
+    // POST the validate request to the registry. Returns the HTTP status
+    // code, or 0 when the request could not be completed at all.
+    DWORD DovarekValidateHttp(const std::wstring& code, std::string& body)
+    {
+        DWORD status = 0;
+        body.clear();
+        std::string json = "{\"mode\":\"validate\",\"enrollment_code\":\"" + DovarekJsonEscape(code) + "\"}";
+
+        HINTERNET hSession = WinHttpOpen(L"Dovarek Remote Support Installer/1.0",
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (hSession == NULL) return 0;
+        WinHttpSetTimeouts(hSession, 5000, 5000, 5000, 5000);
+        HINTERNET hConnect = WinHttpConnect(hSession, L"dovarek.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+        if (hConnect != NULL) {
+            HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", L"/remote-register.php",
+                NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+            if (hRequest != NULL) {
+                if (WinHttpSendRequest(hRequest, L"Content-Type: application/json", static_cast<DWORD>(-1),
+                        const_cast<char*>(json.data()), static_cast<DWORD>(json.size()),
+                        static_cast<DWORD>(json.size()), 0)
+                    && WinHttpReceiveResponse(hRequest, NULL)) {
+                    DWORD dwStatus = 0;
+                    DWORD dwSize = sizeof(dwStatus);
+                    if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &dwStatus, &dwSize, WINHTTP_NO_HEADER_INDEX)) {
+                        status = dwStatus;
+                    }
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                        std::string chunk(avail, '\0');
+                        DWORD read = 0;
+                        if (!WinHttpReadData(hRequest, &chunk[0], avail, &read) || read == 0) break;
+                        chunk.resize(read);
+                        body += chunk;
+                    }
+                }
+                WinHttpCloseHandle(hRequest);
+            }
+            WinHttpCloseHandle(hConnect);
+        }
+        WinHttpCloseHandle(hSession);
+        return status;
+    }
+}
+
+UINT __stdcall ValidateEnrollCode(
+    __in MSIHANDLE hInstall)
+{
+    HRESULT hr = S_OK;
+    DWORD er = ERROR_SUCCESS;
+
+    LPWSTR pwzCode = NULL;
+    std::wstring code;
+
+    hr = WcaInitialize(hInstall, "ValidateEnrollCode");
+    ExitOnFailure(hr, "Failed to initialize");
+
+    DovarekSetProp(hInstall, L"ENROLLVALID", L"");
+    DovarekSetProp(hInstall, L"ENROLLCOMPANY", L"");
+    DovarekSetProp(hInstall, L"ENROLLNETWARN", L"");
+    DovarekSetProp(hInstall, L"ENROLLSTATUS", L"");
+
+    hr = WcaGetProperty(L"ENROLLCODE", &pwzCode);
+    if (SUCCEEDED(hr) && pwzCode != NULL) {
+        code = DovarekTrim(pwzCode);
+    }
+    hr = S_OK;
+
+    if (code.empty()) {
+        DovarekSetProp(hInstall, L"ENROLLSTATUS",
+            L"Enter the company enrollment code to continue. You will find the code in Dovarek Admin, under Remote Support, in the enrollment codes for the company this PC belongs to.");
+        goto LExit;
+    }
+
+    {
+        std::string body;
+        DWORD status = DovarekValidateHttp(code, body);
+        if (status == 200 && body.find("\"ok\":true") != std::string::npos) {
+            if (body.find("\"valid\":true") != std::string::npos) {
+                std::wstring company;
+                DovarekJsonStringValue(body, "company_name", company);
+                DovarekSetProp(hInstall, L"ENROLLVALID", L"1");
+                DovarekSetProp(hInstall, L"ENROLLCOMPANY", company);
+                DovarekSetProp(hInstall, L"ENROLLSTATUS", company.empty()
+                    ? std::wstring(L"The code is accepted. This machine will be filed under its company in the Dovarek registry, and Setup finishes the enrollment during installation.")
+                    : L"This machine will be filed under " + company + L". Setup finishes the enrollment during installation.");
+            } else {
+                std::wstring reason;
+                DovarekJsonStringValue(body, "reason", reason);
+                std::wstring text;
+                if (reason == L"not_found") {
+                    text = L"That enrollment code was not recognized. Check the code and try again - the dashes are part of it, and it is not case-sensitive.";
+                } else if (reason == L"revoked") {
+                    text = L"That enrollment code has been revoked. Get a current code in Dovarek Admin, under Remote Support, and try again.";
+                } else if (reason == L"expired") {
+                    text = L"That enrollment code has expired. Get a current code in Dovarek Admin, under Remote Support, and try again.";
+                } else if (reason == L"exhausted") {
+                    text = L"That enrollment code has no uses left. Get a current code in Dovarek Admin, under Remote Support, and try again.";
+                } else {
+                    text = L"That enrollment code was not accepted. Check the code and try again.";
+                }
+                DovarekSetProp(hInstall, L"ENROLLSTATUS", text);
+            }
+        } else if (status == 429) {
+            DovarekSetProp(hInstall, L"ENROLLSTATUS",
+                L"The Dovarek registry is busy checking codes from this network right now. Wait a minute, then click Next again.");
+        } else {
+            // Unreachable, a server error, or an answer that is not the
+            // registry's JSON: warn plainly and let Setup continue with
+            // the code stored - the app finishes enrolling on its own.
+            DovarekSetProp(hInstall, L"ENROLLNETWARN", L"1");
+            DovarekSetProp(hInstall, L"ENROLLSTATUS",
+                L"The code could not be checked - the Dovarek registry could not be reached. Setup can continue anyway: the code is saved with the install, and the app finishes enrolling on its own once it can reach the registry. Nothing is left offline for want of the code.");
+        }
+    }
+
+LExit:
+    ReleaseStr(pwzCode);
+
+    er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
+    return WcaFinalize(er);
+}
+
+UINT __stdcall StoreEnrollCode(
+    __in MSIHANDLE hInstall)
+{
+    HRESULT hr = S_OK;
+    DWORD er = ERROR_SUCCESS;
+
+    LPWSTR pwzData = NULL;
+
+    hr = WcaInitialize(hInstall, "StoreEnrollCode");
+    ExitOnFailure(hr, "Failed to initialize");
+
+    hr = WcaGetProperty(L"CustomActionData", &pwzData);
+    ExitOnFailure(hr, "failed to get CustomActionData");
+
+    {
+        std::wstring data = pwzData != NULL ? pwzData : L"";
+        std::wstring::size_type sep = data.find(L'|');
+        std::wstring code = DovarekTrim(sep == std::wstring::npos ? data : data.substr(0, sep));
+        std::wstring folder = sep == std::wstring::npos ? std::wstring() : data.substr(sep + 1);
+
+        if (code.empty() || folder.empty()) {
+            WcaLog(LOGMSG_STANDARD, "StoreEnrollCode: no enrollment code or no install folder; nothing to store.");
+            goto LExit;
+        }
+
+        std::wstring path = folder;
+        if (path.back() != L'\\') path += L'\\';
+        path += L"dovarek-enrollment-code.txt";
+
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hFile == INVALID_HANDLE_VALUE) {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+            ExitOnFailure(hr, "StoreEnrollCode: failed to create the enrollment code file");
+        }
+        std::string bytes;
+        for (wchar_t c : code) bytes += (c < 0x80) ? static_cast<char>(c) : '?';
+        bytes += "\r\n";
+        DWORD written = 0;
+        BOOL wrote = WriteFile(hFile, bytes.data(), static_cast<DWORD>(bytes.size()), &written, NULL);
+        DWORD writeErr = wrote ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(hFile);
+        if (!wrote) {
+            hr = HRESULT_FROM_WIN32(writeErr);
+            ExitOnFailure(hr, "StoreEnrollCode: failed to write the enrollment code file");
+        }
+        WcaLog(LOGMSG_STANDARD, "StoreEnrollCode: enrollment code stored with the install.");
+    }
+
+LExit:
+    ReleaseStr(pwzData);
+
+    er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
+    return WcaFinalize(er);
+}

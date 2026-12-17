@@ -18,5 +18,13 @@
 		<CustomAction Id="RemoveAmyuniIdd" DllEntry="RemoveAmyuniIdd" Impersonate="no" Execute="deferred" Return="ignore" BinaryRef="Custom_Actions_Dll"/>
 		<CustomAction Id="InstallPrinter" DllEntry="InstallPrinter" Impersonate="no" Execute="deferred" Return="ignore" BinaryRef="Custom_Actions_Dll"/>
 		<CustomAction Id="UninstallPrinter" DllEntry="UninstallPrinter" Impersonate="no" Execute="deferred" Return="ignore" BinaryRef="Custom_Actions_Dll"/>
+		<!-- Dovarek enrollment step: ValidateEnrollCode checks the code in
+		     ENROLLCODE against the registry from the wizard; StoreEnrollCode
+		     writes the accepted code beside the installed exe (data is
+		     "<code>|<install folder>", the InstallPrinter delimiter) before
+		     the service first starts, so the app enrolls itself. -->
+		<CustomAction Id="ValidateEnrollCode" DllEntry="ValidateEnrollCode" Impersonate="yes" Execute="immediate" Return="check" BinaryRef="Custom_Actions_Dll"/>
+		<CustomAction Id="StoreEnrollCode" DllEntry="StoreEnrollCode" Impersonate="no" Execute="deferred" Return="check" BinaryRef="Custom_Actions_Dll"/>
+		<CustomAction Id="StoreEnrollCode.SetParam" Return="check" Property="StoreEnrollCode" Value="[ENROLLCODE]|[INSTALLFOLDER_INNER]" />
 	</Fragment>
 </Wix>
