@@ -357,7 +357,31 @@ fn register_once_inner() -> Result<RegistrationOutcome, String> {
         payload["enrollment_code"] = serde_json::Value::String(code);
     }
 
-    let mut outcome = post_registration(&payload)?;
+    let mut outcome = match post_registration(&payload) {
+        Ok(outcome) => outcome,
+        Err(e)
+            if existing_token.is_some()
+                && e.contains("device_token_required_or_invalid") =>
+        {
+            // A stale token (rotated by a recovery, or left in this
+            // profile while another profile recovered the device) must
+            // not strand the install: when an enrollment code is waiting,
+            // retry once with NO token and the code, which is exactly the
+            // registry's narrow token-recovery case. Without a code the
+            // 401 stands.
+            match read_enrollment_code() {
+                Some(code) => {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.remove("device_token");
+                    }
+                    payload["enrollment_code"] = serde_json::Value::String(code);
+                    post_registration(&payload)?
+                }
+                None => return Err(e),
+            }
+        }
+        Err(e) => return Err(e),
+    };
     // A token is issued exactly once (first registration / claim). Persist it
     // without ever logging it.
     if let Some(token) = &outcome.new_token {
@@ -843,24 +867,46 @@ pub fn run_register_cli(service_mode: bool) {
             match register_service_once(&id) {
                 Ok(outcome) => {
                     lines.extend(first_registration_lines(&outcome));
+                    let enrolled =
+                        outcome.company_assigned || outcome.enrollment == "accepted";
                     if let Some(token) = outcome.new_token {
-                        if crate::ipc::set_dovarek_device_token(token) {
+                        // The plaintext token exists only in this response.
+                        // If the service IPC cannot confirm storing it
+                        // (service restarting, another profile holding the
+                        // main IPC), it must still be persisted HERE, in
+                        // the caller's profile, rather than lost: a lost
+                        // token plus the MAC-derived id meant every later
+                        // registration was refused and the machine stayed
+                        // dark (TimmysPC, Dec 17, 2026).
+                        let mut stored = false;
+                        for _ in 0..3 {
+                            if crate::ipc::set_dovarek_device_token(token.clone()) {
+                                stored = true;
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                        if stored {
                             lines.push(
                                 "Device token stored in the service; it will present it on every later registration."
                                     .to_owned(),
                             );
+                        } else if store_device_token(&token) {
+                            store_enrollment_state(enrolled);
+                            lines.push(
+                                "WARNING: the service did not confirm storing the device token, so it was saved in this user profile instead of being lost. Restart the Dovarek Remote Support service, then re-run --register with the enrollment code so the service recovers it."
+                                    .to_owned(),
+                            );
                         } else {
                             lines.push(
-                                "WARNING: the service did not confirm storing the device token. The service's automatic registration may be rejected until this is resolved."
+                                "WARNING: the device token could not be stored in the service or this profile. Re-run --register with the enrollment code; the registry can recover the device."
                                     .to_owned(),
                             );
                         }
                     }
-                    let enrolled =
-                        outcome.company_assigned || outcome.enrollment == "accepted";
                     if !crate::ipc::set_dovarek_enrolled(enrolled) {
                         lines.push(
-                            "WARNING: the service did not confirm storing the enrollment state."
+                            "WARNING: the service did not confirm storing the enrollment state. It rechecks the registry on its own while unenrolled."
                                 .to_owned(),
                         );
                     }
@@ -997,17 +1043,44 @@ pub fn maybe_spawn_registration() {
 }
 
 static LAST_ENROLL_ATTEMPT: AtomicI64 = AtomicI64::new(0);
-/// While unenrolled, retry a waiting enrollment code at most once a minute.
-const ENROLL_RETRY_INTERVAL_SECS: i64 = 60;
+/// While unenrolled, retry enrollment at most once every five minutes.
+/// The registry allows 30 registration requests/hour/IP and several
+/// machines can share one public IP, so a one-minute loop could rate-limit
+/// the whole site before a fix ever landed.
+const ENROLL_RETRY_INTERVAL_SECS: i64 = 300;
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnrollmentAttempt {
+    Register,
+    Bind(String),
+    None,
+}
+
+/// What an unenrolled install should try next. Every state that can heal
+/// itself does: a token plus a waiting code binds (retained config under a
+/// wizard reinstall), a token alone rechecks the registry (the device may
+/// already be filed, with only the local marker missing), and no token
+/// plus a code registers (fresh install, or the registry's token
+/// recovery when the issued token never reached this profile). Only no
+/// token and no code has nothing to present.
+fn enrollment_attempt(has_token: bool, code: Option<String>) -> EnrollmentAttempt {
+    match (has_token, code) {
+        (true, Some(code)) => EnrollmentAttempt::Bind(code),
+        (true, None) => EnrollmentAttempt::Register,
+        (false, Some(_)) => EnrollmentAttempt::Register,
+        (false, None) => EnrollmentAttempt::None,
+    }
+}
 
 /// Called by the rendezvous mediator while the enrollment gate is
-/// holding it. When an enrollment code is waiting in this config (env
-/// var or code file) and the device holds no token yet, one background
-/// registration attempt runs, so an install whose registry was
-/// unreachable at first run enrolls itself once the registry is back.
-/// Never blocks the caller; a failed attempt changes nothing.
+/// holding it. One background attempt runs per interval, so an install
+/// whose registry was unreachable at first run, whose config was retained
+/// across an uninstall, or whose token landed in another Windows profile
+/// enrolls itself once the registry can answer. Never blocks the caller;
+/// a failed attempt changes nothing.
 pub fn maybe_spawn_enrollment_attempt() {
-    if read_device_token().is_some() || read_enrollment_code().is_none() {
+    let attempt = enrollment_attempt(read_device_token().is_some(), read_enrollment_code());
+    if attempt == EnrollmentAttempt::None {
         return;
     }
     let now = std::time::SystemTime::now()
@@ -1024,7 +1097,45 @@ pub fn maybe_spawn_enrollment_attempt() {
     {
         return;
     }
-    std::thread::spawn(|| {
-        let _ = register_once();
+    std::thread::spawn(move || match attempt {
+        EnrollmentAttempt::Bind(code) => {
+            if !bind_with_code(&code).filed() {
+                // A stale token is refused by bind; registration then
+                // takes the code-recovery retry. An unassigned device
+                // with a rejected code simply stays unenrolled.
+                let _ = register_once();
+            }
+        }
+        EnrollmentAttempt::Register => {
+            let _ = register_once();
+        }
+        EnrollmentAttempt::None => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_token_with_waiting_code_binds() {
+        assert_eq!(
+            enrollment_attempt(true, Some("DVK-TEST".to_owned())),
+            EnrollmentAttempt::Bind("DVK-TEST".to_owned())
+        );
+    }
+
+    #[test]
+    fn token_alone_rechecks_and_code_alone_registers() {
+        assert_eq!(enrollment_attempt(true, None), EnrollmentAttempt::Register);
+        assert_eq!(
+            enrollment_attempt(false, Some("DVK-TEST".to_owned())),
+            EnrollmentAttempt::Register
+        );
+    }
+
+    #[test]
+    fn nothing_to_present_is_none() {
+        assert_eq!(enrollment_attempt(false, None), EnrollmentAttempt::None);
+    }
 }
