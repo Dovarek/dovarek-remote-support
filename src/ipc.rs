@@ -1005,6 +1005,16 @@ async fn handle(data: Data, stream: &mut Connection) {
                     } else {
                         "N".to_owned()
                     });
+                } else if name == "dovarek-enrolled-set" {
+                    // The full gate decision in the service's own config
+                    // (including the pre-gate migration), so a GUI whose
+                    // profile holds no token can still ask the service
+                    // whether this install is enrolled.
+                    value = Some(if crate::dovarek_register::is_enrolled() {
+                        "Y".to_owned()
+                    } else {
+                        "N".to_owned()
+                    });
                 } else if name == "permanent-password-is-preset" {
                     value = Some(if Config::is_using_preset_password() {
                         "Y".to_owned()
@@ -1107,6 +1117,32 @@ async fn handle(data: Data, stream: &mut Connection) {
                     updated = crate::dovarek_register::store_device_token(&value);
                     let ack = if updated { "Y" } else { "N" }.to_owned();
                     allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
+                } else if name == "dovarek-enrolled" {
+                    // Explicitly ACK/NACK like "dovarek-device-token": the
+                    // elevated --register CLI records the enrollment
+                    // outcome in the service's own configuration.
+                    updated =
+                        crate::dovarek_register::store_enrollment_state(value.trim() == "Y");
+                    let ack = if updated { "Y" } else { "N" }.to_owned();
+                    allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
+                } else if name == "dovarek-bind" {
+                    // The service performs the bind itself, so its device
+                    // token never travels over IPC — only the enrollment
+                    // code (a hand-out value) does. The reply is the
+                    // tab-encoded outcome for the --register CLI.
+                    let code = value.clone();
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        crate::dovarek_register::bind_with_code(&code)
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        crate::dovarek_register::BindOutcome::Failed(
+                            "bind task failed".to_owned(),
+                        )
+                    });
+                    let encoded = crate::dovarek_register::encode_bind_outcome(&outcome);
+                    allow_err!(stream.send(&Data::Config((name.clone(), Some(encoded)))).await);
+                    updated = false;
                 } else {
                     return;
                 }
@@ -1977,6 +2013,69 @@ pub async fn set_dovarek_device_token_with_ack(v: String) -> ResultType<bool> {
         }
     }
     Ok(false)
+}
+
+pub fn has_dovarek_enrolled() -> bool {
+    match get_config("dovarek-enrolled-set") {
+        Ok(Some(v)) => v.trim() == "Y",
+        _ => false,
+    }
+}
+
+/// Async form of the service enrollment query, for the client's
+/// connection path: asks the service (whose config holds the token)
+/// whether this install is enrolled.
+pub async fn dovarek_enrolled_from_service() -> bool {
+    match get_config_async("dovarek-enrolled-set", 1_000).await {
+        Ok(Some(v)) => v.trim() == "Y",
+        _ => false,
+    }
+}
+
+pub fn set_dovarek_enrolled(enrolled: bool) -> bool {
+    set_dovarek_enrolled_with_ack(enrolled).unwrap_or(false)
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn set_dovarek_enrolled_with_ack(enrolled: bool) -> ResultType<bool> {
+    // Mirrors set_dovarek_device_token_with_ack: the daemon ACKs the
+    // write, so the caller knows the enrollment state was recorded in
+    // the service's configuration.
+    let ms_timeout = 1_000;
+    let mut c = connect(ms_timeout, "").await?;
+    c.send_config(
+        "dovarek-enrolled",
+        if enrolled { "Y" } else { "N" }.to_owned(),
+    )
+    .await?;
+    if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
+        if name2 == "dovarek-enrolled" {
+            return Ok(v.trim() == "Y");
+        }
+    }
+    Ok(false)
+}
+
+/// Ask the service to bind this device with the given enrollment code.
+/// The service performs the registry bind itself (its device token
+/// never travels over IPC); the return value is the tab-encoded bind
+/// outcome (see dovarek_register::decode_bind_outcome).
+pub fn bind_via_service(code: String) -> String {
+    bind_via_service_with_ack(code)
+        .unwrap_or_else(|_| "failed\tcould not reach the service".to_owned())
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn bind_via_service_with_ack(code: String) -> ResultType<String> {
+    let mut c = connect(1_000, "").await?;
+    c.send_config("dovarek-bind", code).await?;
+    // The service's registry call may take a few seconds; allow for it.
+    if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(15_000).await? {
+        if name2 == "dovarek-bind" {
+            return Ok(v);
+        }
+    }
+    Ok("failed\tno answer from the service".to_owned())
 }
 
 #[tokio::main(flavor = "current_thread")]

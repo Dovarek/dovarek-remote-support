@@ -344,10 +344,32 @@ impl RendezvousMediator {
         }
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
+        let mut dovarek_gate_held_logged = false;
         loop {
             let timeout = Arc::new(RwLock::new(CONNECT_TIMEOUT));
             let conn_start_time = Instant::now();
             *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
+            // Dovarek enrollment gate: an install the registry has not
+            // filed must not register with the rendezvous server. Hold
+            // here — re-checking until enrollment lands (via --register
+            // or a waiting enrollment code) — instead of starting the
+            // mediator. Devices enrolled before the gate existed hold a
+            // pre-gate token and pass immediately (see is_enrolled).
+            if !crate::dovarek_register::is_enrolled() {
+                if !dovarek_gate_held_logged {
+                    log::info!(
+                        "dovarek gate: install is not enrolled; rendezvous held until enrollment completes"
+                    );
+                    dovarek_gate_held_logged = true;
+                }
+                crate::dovarek_register::maybe_spawn_enrollment_attempt();
+                sleep(15.).await;
+                continue;
+            }
+            if dovarek_gate_held_logged {
+                log::info!("dovarek gate: install is enrolled; rendezvous starting");
+                dovarek_gate_held_logged = false;
+            }
             if !config::option2bool("stop-service", &Config::get_option("stop-service"))
                 && !crate::platform::installing_service()
             {

@@ -466,6 +466,17 @@ impl Client {
             ));
         }
 
+        // Dovarek enrollment gate: the rendezvous-mediated path below
+        // requires an enrolled install. (The direct-IP connections above
+        // do not use the rendezvous server and are unaffected.) The
+        // token usually lives in the service's config, so a profile
+        // without one asks the service before refusing.
+        if !crate::dovarek_register::is_enrolled()
+            && !crate::ipc::dovarek_enrolled_from_service().await
+        {
+            bail!("This install is not enrolled with Dovarek yet, so it will not connect. Enroll it by running --register with a valid enrollment code (DOVAREK_ENROLLMENT_CODE); connections start working as soon as enrollment completes.");
+        }
+
         let other_server = interface.get_lch().read().unwrap().other_server.clone();
         let (peer, other_server, key, token) = if let Some((a, b, c)) = other_server.as_ref() {
             (a.as_ref(), b.as_ref(), c.as_ref(), "")
