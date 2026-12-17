@@ -39,7 +39,11 @@ jobs:
   build:
     name: macOS ${{ matrix.arch }}
     needs: generate-bridge
-    runs-on: ${{ matrix.arch == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+    # arm64 pins macos-15: on Dec 16, 2026 the macos-26 ARM pool never
+    # provisioned a runner (three jobs cancelled in queue, ~15 min each),
+    # while macos-26-intel provisioned normally. Restore macos-26 for arm64
+    # when that pool is healthy again.
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-26-intel' }}
     strategy:
       fail-fast: false
       matrix:
